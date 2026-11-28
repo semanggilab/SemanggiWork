@@ -27,7 +27,7 @@ const setup = Layer.effectDiscard(
         const versions = yield* sql<{
           version: number;
         }>`SELECT version FROM sh_migrations ORDER BY version`;
-        if (versions.some(({ version }, index) => version !== index + 1 || version > 18)) {
+        if (versions.some(({ version }, index) => version !== index + 1 || version > 26)) {
           return yield* new SemanggiMigrationError({
             message: "Unsupported Semanggi database migration version.",
           });
@@ -332,6 +332,152 @@ const setup = Layer.effectDiscard(
             FOREIGN KEY(generation, record_id) REFERENCES sh_vector_chunks(generation, record_id)
           )`;
           yield* sql`INSERT INTO sh_migrations(version) VALUES (18)`;
+        }
+        if (!versions.some(({ version }) => version === 19)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_vector_generations (
+            generation TEXT PRIMARY KEY, model_digest TEXT NOT NULL CHECK(length(model_digest) > 0)
+          )`;
+          yield* sql`INSERT OR IGNORE INTO sh_vector_generations(generation,model_digest)
+            SELECT DISTINCT generation, 'legacy-unverified' FROM sh_vector_chunks`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (19)`;
+        }
+        if (!versions.some(({ version }) => version === 20)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_source_admissions (
+            environment_id TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT NOT NULL,
+            project_id TEXT NOT NULL REFERENCES sh_projects(id), source_sequence INTEGER NOT NULL,
+            source_hash TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('allowed','redacted','excluded','secret')),
+            revision INTEGER NOT NULL CHECK(revision > 0), PRIMARY KEY(environment_id,thread_id,message_id)
+          )`;
+          const vectorColumns = yield* sql<{ name: string }>`PRAGMA table_info(sh_vector_chunks)`;
+          if (!vectorColumns.some(({ name }) => name === "admission_revision")) {
+            yield* sql`ALTER TABLE sh_vector_chunks ADD COLUMN admission_revision INTEGER NOT NULL DEFAULT 0 CHECK(admission_revision >= 0)`;
+          }
+          yield* sql`UPDATE sh_vector_chunks SET deleted=1,record_version=record_version+1 WHERE deleted=0`;
+          yield* sql`INSERT INTO sh_vector_jobs(operation_id,generation,record_id,record_version,content_hash,kind)
+            SELECT lower(hex(randomblob(16))),generation,record_id,record_version,content_hash,'DELETE'
+            FROM sh_vector_chunks WHERE 1
+            ON CONFLICT(generation,record_id) DO UPDATE SET operation_id=excluded.operation_id,
+              record_version=excluded.record_version,content_hash=excluded.content_hash,kind=excluded.kind`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (20)`;
+        }
+        if (!versions.some(({ version }) => version === 21)) {
+          const jobColumns = yield* sql<{ name: string }>`PRAGMA table_info(sh_vector_jobs)`;
+          if (!jobColumns.some(({ name }) => name === "attempts")) {
+            yield* sql`ALTER TABLE sh_vector_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0)`;
+          }
+          if (!jobColumns.some(({ name }) => name === "retry_at_ms")) {
+            yield* sql`ALTER TABLE sh_vector_jobs ADD COLUMN retry_at_ms INTEGER NOT NULL DEFAULT 0 CHECK(retry_at_ms >= 0)`;
+          }
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (21)`;
+        }
+        if (!versions.some(({ version }) => version === 22)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_vector_source_state (
+            generation TEXT NOT NULL REFERENCES sh_vector_generations(generation), environment_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL, message_id TEXT NOT NULL, source_sequence INTEGER NOT NULL,
+            source_hash TEXT NOT NULL, admission_revision INTEGER NOT NULL,
+            PRIMARY KEY(generation,environment_id,thread_id,message_id)
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_vector_active_generation (
+            environment_id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES sh_vector_generations(generation),
+            source_cursor INTEGER NOT NULL CHECK(source_cursor >= 0)
+          )`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (22)`;
+        }
+        if (!versions.some(({ version }) => version === 23)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_context_dispatches (
+            snapshot_id TEXT PRIMARY KEY, environment_id TEXT NOT NULL, project_id TEXT NOT NULL,
+            session_id TEXT NOT NULL REFERENCES sh_sessions(id), thread_id TEXT NOT NULL,
+            command_id TEXT NOT NULL UNIQUE, message_id TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK(mode IN ('portable','native')),
+            state TEXT NOT NULL CHECK(state IN ('DISPATCHED','ACCEPTED','NEEDS_RECONCILIATION'))
+          )`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (23)`;
+        }
+        if (!versions.some(({ version }) => version === 24)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_brain_registry (
+            environment_id TEXT NOT NULL, instance_ref TEXT NOT NULL, driver TEXT NOT NULL,
+            model_slug TEXT NOT NULL, effort_id TEXT, efforts_json TEXT NOT NULL,
+            health TEXT NOT NULL CHECK(health IN ('ready','warning','error','disabled')),
+            capability TEXT NOT NULL CHECK(capability IN ('configured','unavailable')),
+            quota TEXT NOT NULL CHECK(quota IN ('unknown','known')), observed_at INTEGER NOT NULL,
+            PRIMARY KEY(environment_id,instance_ref,model_slug)
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_brain_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, environment_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('map','bootstrap')), content TEXT NOT NULL,
+            content_hash TEXT NOT NULL, parent_revision INTEGER REFERENCES sh_brain_revisions(id),
+            rollback_of INTEGER REFERENCES sh_brain_revisions(id), approved_by TEXT NOT NULL,
+            approved_hash TEXT NOT NULL, created_at INTEGER NOT NULL
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_brain_active (
+            environment_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('map','bootstrap')),
+            revision_id INTEGER NOT NULL REFERENCES sh_brain_revisions(id), PRIMARY KEY(environment_id,kind)
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_brain_drafts (
+            id TEXT PRIMARY KEY, environment_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('map','bootstrap')),
+            base_revision INTEGER NOT NULL, content TEXT NOT NULL, content_hash TEXT NOT NULL,
+            created_by TEXT NOT NULL, expires_at INTEGER NOT NULL, applied_at INTEGER
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_brain_settings (
+            environment_id TEXT PRIMARY KEY, mode TEXT NOT NULL DEFAULT 'manual' CHECK(mode IN ('manual','auto')),
+            allow_unknown_quota INTEGER NOT NULL DEFAULT 1 CHECK(allow_unknown_quota IN (0,1))
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_route_decisions (
+            id TEXT PRIMARY KEY, environment_id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL,
+            path TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('manual','auto')),
+            outcome TEXT NOT NULL CHECK(outcome IN ('MANUAL','SELECTED','REJECTED')),
+            map_revision INTEGER, bootstrap_used INTEGER NOT NULL DEFAULT 0, instance_ref TEXT, model_slug TEXT,
+            effort TEXT, class TEXT, detail_json TEXT NOT NULL, created_at INTEGER NOT NULL
+          )`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (24)`;
+        }
+        if (!versions.some(({ version }) => version === 25)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_control_plans (
+            id TEXT PRIMARY KEY, environment_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+            op_json TEXT NOT NULL, op_hash TEXT NOT NULL, plan_revision INTEGER NOT NULL DEFAULT 1,
+            state TEXT NOT NULL CHECK(state IN ('PROPOSED','APPROVED','APPLIED','REJECTED','EXPIRED','SUPERSEDED','CONFLICTED')),
+            requires_approval INTEGER NOT NULL CHECK(requires_approval IN (0,1)),
+            expected_json TEXT NOT NULL, summary TEXT NOT NULL, expires_at INTEGER NOT NULL,
+            approved_by TEXT, approved_hash TEXT, approved_revision INTEGER, approved_at INTEGER,
+            apply_key TEXT, receipt_json TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_brain_evidence (
+            id TEXT PRIMARY KEY, environment_id TEXT NOT NULL, source_kind TEXT NOT NULL,
+            claim TEXT NOT NULL, source_ref TEXT NOT NULL, observed_at INTEGER NOT NULL,
+            class TEXT NOT NULL CHECK(class IN ('low','medium','high')),
+            instance_ref TEXT NOT NULL, model_slug TEXT NOT NULL, effort TEXT NOT NULL,
+            created_by TEXT NOT NULL, created_at INTEGER NOT NULL
+          )`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (25)`;
+        }
+        if (!versions.some(({ version }) => version === 26)) {
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_import_runs (
+            id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, importer_version INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('STAGED','APPLIED','FAILED')),
+            report_json TEXT NOT NULL, created_at INTEGER NOT NULL, applied_at INTEGER,
+            UNIQUE(fingerprint, importer_version)
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_import_map (
+            run_id TEXT NOT NULL REFERENCES sh_import_runs(id), kind TEXT NOT NULL,
+            old_id TEXT NOT NULL, new_id TEXT NOT NULL, PRIMARY KEY(run_id, kind, old_id)
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_archive_sessions (
+            id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES sh_import_runs(id),
+            project_id TEXT NOT NULL REFERENCES sh_projects(id), section_id TEXT REFERENCES sh_sections(id),
+            mode TEXT NOT NULL CHECK(mode IN ('work','code')), title TEXT NOT NULL,
+            source_old_id TEXT NOT NULL, continued_session_id TEXT REFERENCES sh_sessions(id),
+            UNIQUE(run_id, source_old_id)
+          )`;
+          yield* sql`CREATE TABLE IF NOT EXISTS sh_archive_messages (
+            archive_session_id TEXT NOT NULL REFERENCES sh_archive_sessions(id), ord INTEGER NOT NULL,
+            role TEXT NOT NULL, text TEXT NOT NULL, redacted INTEGER NOT NULL CHECK(redacted IN (0,1)),
+            PRIMARY KEY(archive_session_id, ord)
+          )`;
+          yield* sql`CREATE TRIGGER IF NOT EXISTS sh_archive_messages_readonly_update
+            BEFORE UPDATE ON sh_archive_messages BEGIN SELECT RAISE(ABORT, 'archive is read-only'); END`;
+          yield* sql`CREATE TRIGGER IF NOT EXISTS sh_archive_messages_readonly_delete
+            BEFORE DELETE ON sh_archive_messages BEGIN SELECT RAISE(ABORT, 'archive is read-only'); END`;
+          yield* sql`INSERT INTO sh_migrations(version) VALUES (26)`;
         }
         const integrity = yield* sql<{ integrity_check: string }>`PRAGMA integrity_check`;
         const foreignKeys = yield* sql`PRAGMA foreign_key_check`;

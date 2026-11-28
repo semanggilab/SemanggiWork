@@ -19,7 +19,12 @@ export interface SearchRow {
   readonly stale: boolean;
 }
 
-const SOURCE_RANK: Record<Match["source"], number> = { title: 0, user: 1, assistant: 2 };
+const SOURCE_RANK: Record<Match["source"], number> = {
+  title: 0,
+  user: 1,
+  assistant: 2,
+  semantic: 3,
+};
 
 /** One row per session: best source first, stale if any hit is not fresh. */
 export function dedupeSearchMatches(

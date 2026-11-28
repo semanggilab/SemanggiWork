@@ -1,0 +1,16 @@
+[package]
+name = "semanggi-vector-worker"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+
+fastembed = { version = "=7.7.1", default-features = false, features = ["ort-load-dynamic"] }
+lancedb = { version = "=0.20.0", default-features = false }
+arrow-array = "55.1"
+arrow-schema = "55.1"
+futures = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread"] }

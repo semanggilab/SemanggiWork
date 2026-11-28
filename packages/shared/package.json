@@ -522,6 +522,14 @@
     "./cloneUrl": {
       "types": "./src/cloneUrl.ts",
       "import": "./src/cloneUrl.ts"
+    },
+    "./semanggiBackup": {
+      "types": "./src/semanggiBackup.ts",
+      "import": "./src/semanggiBackup.ts"
+    },
+    "./semanggiUpdate": {
+      "types": "./src/semanggiUpdate.ts",
+      "import": "./src/semanggiUpdate.ts"
     }
   },
   "scripts": {

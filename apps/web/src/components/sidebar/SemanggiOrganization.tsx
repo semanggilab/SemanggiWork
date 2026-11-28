@@ -11,7 +11,13 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { useContext, useState } from "react";
-import { semanggiCatalog, semanggiMutate, semanggiSessionMove } from "../../state/semanggi";
+import {
+  semanggiCatalog,
+  semanggiMutate,
+  semanggiSessionMove,
+  semanggiSourceAdmission,
+} from "../../state/semanggi";
+import { SemanggiControlDialog } from "./SemanggiControlDialog";
 import { SemanggiSearchDialog } from "./SemanggiSearchDialog";
 import { SemanggiWorkspaceLinks } from "./SemanggiWorkspaceLinks";
 import { SemanggiSessionRow } from "./SemanggiSessionRow";
@@ -20,12 +26,19 @@ import { Button } from "../ui/button";
 import { SidebarInput } from "../ui/sidebar";
 import { randomUUID } from "../../lib/utils";
 
-export function SemanggiOrganization({ environmentId }: { environmentId: EnvironmentId }) {
+export function SemanggiOrganization({
+  environmentId,
+  activeThreadId = null,
+}: {
+  environmentId: EnvironmentId;
+  activeThreadId?: string | null;
+}) {
   const catalogAtom = semanggiCatalog({ environmentId, input: {} });
   const result = useAtomValue(catalogAtom);
   const registry = useContext(RegistryContext);
   const mutate = useOrchestrationCommand(semanggiMutate, { reportFailure: true });
   const moveSession = useOrchestrationCommand(semanggiSessionMove, { reportFailure: true });
+  const setAdmission = useOrchestrationCommand(semanggiSourceAdmission, { reportFailure: true });
   const [newProjectName, setNewProjectName] = useState("");
   const [newSectionProjectId, setNewSectionProjectId] = useState<string | null>(null);
   const [newSectionName, setNewSectionName] = useState("");
@@ -51,6 +64,12 @@ export function SemanggiOrganization({ environmentId }: { environmentId: Environ
           projectId={projectId}
           session={session}
           sections={sections.get(projectId) ?? []}
+          siblings={catalog.sessions.filter(
+            (other) => other.projectId === projectId && other.sessionId !== session.sessionId,
+          )}
+          onAdmission={({ sessionId, state }) =>
+            void setAdmission({ environmentId, input: { environmentId, sessionId, state } })
+          }
           onMove={(input) =>
             void moveSession({ environmentId, input }).then(() => registry.refresh(catalogAtom))
           }
@@ -62,6 +81,12 @@ export function SemanggiOrganization({ environmentId }: { environmentId: Environ
         environmentId={environmentId}
         projectId={null}
         label="Search all projects"
+      />
+      <SemanggiControlDialog
+        environmentId={environmentId}
+        currentSessionId={
+          catalog.sessions.find((session) => session.threadId === activeThreadId)?.sessionId
+        }
       />
       {catalog.projects.map((project) => (
         <div key={project.id} className="py-1">

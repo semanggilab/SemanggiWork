@@ -3048,7 +3048,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 setModeSelection({ ...currentModeSelection, mode: nextMode });
               }}
             />
-            {primaryEnvironmentId ? <SemanggiOrganization environmentId={primaryEnvironmentId} /> : null}
+            {primaryEnvironmentId ? (
+              <SemanggiOrganization
+                environmentId={primaryEnvironmentId}
+                activeThreadId={
+                  routeThreadRef?.environmentId === primaryEnvironmentId
+                    ? routeThreadRef.threadId
+                    : null
+                }
+              />
+            ) : null}
             <SidebarThreadHeader
               hasProjects={mode === "code" && projectGroups.length > 0}
               projectScope={

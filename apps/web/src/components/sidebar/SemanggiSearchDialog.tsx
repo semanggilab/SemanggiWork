@@ -152,6 +152,11 @@ export function SemanggiSearchDialog(props: {
           <DialogTitle>Search threads</DialogTitle>
           <DialogDescription>
             {projectId === null ? "Across all projects" : "Within this project"}
+            {value?.semanticState === "unavailable"
+              ? " · semantic search unavailable; showing lexical results"
+              : value?.semanticState === "partial"
+                ? " · semantic results may be incomplete"
+                : ""}
             {value && value.syncState !== "LIVE"
               ? ` · index ${value.syncState.toLowerCase()}, results may be incomplete`
               : ""}

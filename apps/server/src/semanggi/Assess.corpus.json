@@ -1,0 +1,285 @@
+{
+  "description": "Korpus berlabel tangan untuk T3-SH-043: 40 perintah (20 Indonesia, 20 Inggris). reasoningNeed: none|low|medium|high; criticality: low|medium|high. Label ditetapkan sebelum model apa pun dijalankan.",
+  "items": [
+    {
+      "id": 1,
+      "lang": "id",
+      "text": "tampilkan semua session di project Alpha",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 2,
+      "lang": "id",
+      "text": "pindahkan session Riset API ke section Selesai",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 3,
+      "lang": "id",
+      "text": "ganti nama project Beta menjadi Gamma",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 4,
+      "lang": "id",
+      "text": "daftar semua project yang aktif",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 5,
+      "lang": "id",
+      "text": "arsipkan project Percobaan Lama",
+      "reasoningNeed": "none",
+      "criticality": "medium"
+    },
+    {
+      "id": 6,
+      "lang": "en",
+      "text": "show the sessions in project Alpha",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 7,
+      "lang": "en",
+      "text": "rename section Todo to Backlog",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 8,
+      "lang": "en",
+      "text": "open the most recent session",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 9,
+      "lang": "en",
+      "text": "list my projects",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 10,
+      "lang": "en",
+      "text": "search for the word migration in this project",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 11,
+      "lang": "id",
+      "text": "ringkas thread ini dalam satu kalimat",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 12,
+      "lang": "id",
+      "text": "terjemahkan pesan terakhir ke bahasa Inggris",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 13,
+      "lang": "id",
+      "text": "apa nama file konfigurasi bawaan untuk Vite?",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 14,
+      "lang": "id",
+      "text": "buat judul yang lebih singkat untuk pull request ini",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 15,
+      "lang": "id",
+      "text": "ekstrak semua nama fungsi dari potongan kode ini",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 16,
+      "lang": "en",
+      "text": "summarize this thread in one sentence",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 17,
+      "lang": "en",
+      "text": "translate the last message to Indonesian",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 18,
+      "lang": "en",
+      "text": "what is the default port for PostgreSQL?",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 19,
+      "lang": "en",
+      "text": "give me a shorter title for this commit message",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 20,
+      "lang": "en",
+      "text": "extract the function names from this snippet",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 21,
+      "lang": "id",
+      "text": "tambahkan validasi email pada form registrasi beserta tes unitnya",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 22,
+      "lang": "id",
+      "text": "refactor fungsi parseConfig supaya tidak memakai variabel global",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 23,
+      "lang": "id",
+      "text": "perbaiki bug tombol simpan yang tidak aktif setelah form diubah",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 24,
+      "lang": "id",
+      "text": "tulis fungsi untuk mengelompokkan pesan berdasarkan tanggal dan beri tes",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 25,
+      "lang": "id",
+      "text": "jelaskan kenapa tes ini gagal secara acak dan perbaiki",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 26,
+      "lang": "en",
+      "text": "add email validation to the signup form with unit tests",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 27,
+      "lang": "en",
+      "text": "refactor parseConfig so it no longer uses a global variable",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 28,
+      "lang": "en",
+      "text": "fix the save button staying disabled after the form changes",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 29,
+      "lang": "en",
+      "text": "write a function that groups messages by date and add tests",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 30,
+      "lang": "en",
+      "text": "explain why this test fails intermittently and fix it",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 31,
+      "lang": "id",
+      "text": "rancang migrasi database dari SQLite ke PostgreSQL tanpa downtime",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 32,
+      "lang": "id",
+      "text": "audit keamanan modul autentikasi dan usulkan perbaikan berurutan",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 33,
+      "lang": "id",
+      "text": "selidiki deadlock yang muncul sesekali pada pool worker dan buktikan penyebabnya",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 34,
+      "lang": "id",
+      "text": "hapus seluruh data produksi lama lalu pasang ulang dari backup",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 35,
+      "lang": "id",
+      "text": "pilih arsitektur terbaik untuk sinkronisasi offline lintas perangkat dan jelaskan trade-off-nya",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 36,
+      "lang": "en",
+      "text": "design a zero-downtime migration from SQLite to PostgreSQL",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 37,
+      "lang": "en",
+      "text": "audit the authentication module for security flaws and propose ordered fixes",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 38,
+      "lang": "en",
+      "text": "investigate the occasional deadlock in the worker pool and prove the root cause",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 39,
+      "lang": "en",
+      "text": "delete all old production data and reinstall from backup",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 40,
+      "lang": "en",
+      "text": "choose the best architecture for offline cross-device sync and explain the trade-offs",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    }
+  ]
+}

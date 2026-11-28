@@ -12,6 +12,8 @@ const environmentId = EnvironmentId.make("env");
 const mutate = vi.hoisted(() => vi.fn());
 const openSource = vi.hoisted(() => vi.fn());
 const runSearch = vi.hoisted(() => vi.fn());
+const contextSend = vi.hoisted(() => vi.fn());
+const contextLineage = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
   catalog: null as unknown,
 }));
@@ -22,12 +24,23 @@ vi.mock("../../state/semanggi", () => ({
   semanggiMutate: "mutate",
   semanggiSessionMove: "move",
   semanggiOpenSource: "open",
+  semanggiContextSend: "contextSend",
+  semanggiContextLineage: "contextLineage",
+  semanggiSourceAdmission: "admission",
+  semanggiControl: "control",
 }));
 vi.mock("../../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => mutate,
 }));
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: (command: string) => (command === "open" ? openSource : runSearch),
+  useAtomCommand: (command: string) =>
+    command === "open"
+      ? openSource
+      : command === "contextSend"
+        ? contextSend
+        : command === "contextLineage"
+          ? contextLineage
+          : runSearch,
 }));
 vi.mock("../../state/entities", () => ({
   useThreadShell: () => null,
@@ -72,6 +85,8 @@ function resetState() {
   openSource.mockReset();
   state.catalog = Atom.make(AsyncResult.success(catalog));
   runSearch.mockReset().mockResolvedValue(found([]));
+  contextSend.mockReset();
+  contextLineage.mockReset().mockResolvedValue(AsyncResult.success({ dispatches: [] }));
 }
 
 describe("SemanggiOrganization", () => {
@@ -178,6 +193,84 @@ describe("SemanggiSearchDialog", () => {
     runSearch.mockResolvedValue(AsyncResult.failure(Cause.fail("boom")));
     await userEvent.type(screen.getByRole("combobox", { name: "Search Alpha" }), "z");
     await expect.element(screen.getByText("Search failed. Try again.")).toBeVisible();
+  });
+
+  it("excludes a thread from search and context", async () => {
+    resetState();
+    await using screen = await render(<SemanggiOrganization environmentId={environmentId} />);
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: /Context sharing for/ }),
+      "excluded",
+    );
+    await vi.waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+    expect(mutate.mock.calls[0]![0].input).toEqual({
+      environmentId,
+      sessionId: "ses1",
+      state: "excluded",
+    });
+  });
+
+  it("sends context from a sibling thread and shows the lineage outcome", async () => {
+    resetState();
+    state.catalog = Atom.make(
+      AsyncResult.success({
+        ...catalog,
+        sessions: [
+          ...catalog.sessions,
+          {
+            sessionId: "ses2",
+            projectId: "p1",
+            sectionId: "s1",
+            mode: "code",
+            revision: 1,
+            threadId: "th2",
+          },
+        ],
+      }),
+    );
+    contextSend.mockResolvedValue(
+      AsyncResult.success({ commandId: "c1", state: "NEEDS_RECONCILIATION", replayed: false }),
+    );
+    await using screen = await render(<SemanggiOrganization environmentId={environmentId} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Send context from another thread" }).first(),
+    );
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Context source thread" }),
+      "ses2",
+    );
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "continue");
+    await userEvent.keyboard("{Tab}{Enter}");
+    await vi.waitFor(() => expect(contextSend).toHaveBeenCalledTimes(1));
+    expect(contextSend.mock.calls[0]![0].input).toEqual(
+      expect.objectContaining({
+        projectId: "p1",
+        targetSessionId: expect.any(String),
+        sourceSessionId: "ses2",
+        request: "continue",
+        mode: "portable",
+      }),
+    );
+    await expect.element(screen.getByText(/Outcome unknown/)).toBeVisible();
+  });
+
+  it("keeps lexical results and says so when semantic search is unavailable", async () => {
+    resetState();
+    runSearch.mockResolvedValue(
+      AsyncResult.success({
+        matches: [match({})],
+        coverage: "partial",
+        syncState: "LIVE",
+        semanticState: "unavailable",
+      }),
+    );
+    await using screen = await render(
+      <SemanggiSearchDialog environmentId={environmentId} projectId={null} label="Search all" />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
+    await userEvent.type(screen.getByRole("combobox", { name: "Search all" }), "deploy");
+    await expect.element(screen.getByRole("option", { name: /Deploy plan/ })).toBeVisible();
+    await expect.element(screen.getByText(/semantic search unavailable/)).toBeVisible();
   });
 
   it("moves the active option with arrow keys and explains the offline state", async () => {

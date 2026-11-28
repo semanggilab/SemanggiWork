@@ -347,3 +347,52 @@ it.effect(
     );
   },
 );
+
+it.effect("filters redacted lexical results and refuses to open a redacted source", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* Repository.createSession({
+      id: "s",
+      projectId: Storage.UNASSIGNED_PROJECT_ID,
+      sectionId: null,
+      mode: "work",
+    });
+    yield* Repository.bindThread({ sessionId: "s", environmentId: "e", threadId: "t" });
+    yield* sql`INSERT INTO sh_source_admissions(environment_id,thread_id,message_id,project_id,source_sequence,source_hash,state,revision)
+      VALUES ('e','t','m',${Storage.UNASSIGNED_PROJECT_ID},1,'hash','redacted',1)`;
+    const native = {
+      searchThreads: () =>
+        Effect.succeed({
+          matches: [{ threadId: "t", title: "Title", source: "user", messageId: "m" }],
+        }),
+      readThread: () =>
+        Effect.succeed({
+          snapshotSequence: 1,
+          projection: {
+            thread: { id: "t", title: "Title", deletedAt: null },
+            messages: [{ id: "m", role: "user", text: "needle" }],
+            visibleTurnItems: [
+              { sourceThreadId: "t", item: { type: "user_message", messageId: "m" } },
+            ],
+          },
+        }),
+    } as unknown as Adapter.NativeAdapter["Service"];
+    const results = yield* Search.search({
+      environmentId: "e",
+      projectId: null,
+      query: "needle",
+      limit: 10,
+    }).pipe(Effect.provideService(Adapter.NativeAdapter, native));
+    assert.deepEqual(results.matches, []);
+    assert.isDefined(
+      yield* Effect.flip(
+        Search.openSource({
+          environmentId: "e",
+          projectId: null,
+          sessionId: "s",
+          messageId: "m",
+        }).pipe(Effect.provideService(Adapter.NativeAdapter, native)),
+      ),
+    );
+  }).pipe(Effect.provide(Storage.layerFromPath(":memory:"))),
+);

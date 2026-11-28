@@ -2489,6 +2489,84 @@ export const layerWsRpc = (
                   semanggiIntegration.value.openSearchSourcePublic(environmentId, input),
                 ),
               ),
+        [WS_METHODS.semanggiContextSend]: (input) =>
+          Option.isNone(semanggiIntegration)
+            ? Effect.fail(new SemanggiRequestError({ reason: "storage_error" }))
+            : serverEnvironment.getDescriptor.pipe(
+                Effect.flatMap(({ environmentId }) =>
+                  providerRegistry.getProviders.pipe(
+                    Effect.flatMap((providers) =>
+                      semanggiIntegration.value.sendWithContextPublic(
+                        environmentId,
+                        input,
+                        providers,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        [WS_METHODS.semanggiBrainState]: (input) =>
+          Option.isNone(semanggiIntegration)
+            ? Effect.fail(new SemanggiRequestError({ reason: "storage_error" }))
+            : serverEnvironment.getDescriptor.pipe(
+                Effect.flatMap(({ environmentId }) =>
+                  providerRegistry.getProviders.pipe(
+                    Effect.flatMap((providers) =>
+                      semanggiIntegration.value.brainStatePublic(environmentId, providers, input),
+                    ),
+                  ),
+                ),
+              ),
+        [WS_METHODS.semanggiBrainCommand]: (input) =>
+          Option.isNone(semanggiIntegration)
+            ? Effect.fail(new SemanggiRequestError({ reason: "storage_error" }))
+            : serverEnvironment.getDescriptor.pipe(
+                Effect.flatMap(({ environmentId }) =>
+                  providerRegistry.getProviders.pipe(
+                    Effect.flatMap((providers) =>
+                      semanggiIntegration.value.brainCommandPublic(
+                        environmentId,
+                        currentSessionId,
+                        providers,
+                        input,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        [WS_METHODS.semanggiControl]: (input) =>
+          Option.isNone(semanggiIntegration)
+            ? Effect.fail(new SemanggiRequestError({ reason: "storage_error" }))
+            : serverEnvironment.getDescriptor.pipe(
+                Effect.flatMap(({ environmentId }) =>
+                  providerRegistry.getProviders.pipe(
+                    Effect.flatMap((providers) =>
+                      semanggiIntegration.value.controlPublic(
+                        environmentId,
+                        currentSessionId,
+                        providers,
+                        input,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        [WS_METHODS.semanggiSourceAdmission]: (input) =>
+          Option.isNone(semanggiIntegration)
+            ? Effect.fail(new SemanggiRequestError({ reason: "storage_error" }))
+            : serverEnvironment.getDescriptor.pipe(
+                Effect.flatMap(({ environmentId }) =>
+                  semanggiIntegration.value.setThreadAdmissionPublic(environmentId, input),
+                ),
+              ),
+        [WS_METHODS.semanggiContextLineage]: (input) =>
+          Option.isNone(semanggiIntegration)
+            ? Effect.fail(new SemanggiRequestError({ reason: "storage_error" }))
+            : serverEnvironment.getDescriptor.pipe(
+                Effect.flatMap(({ environmentId }) =>
+                  semanggiIntegration.value.contextLineagePublic(environmentId, input),
+                ),
+              ),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({
             usageLimitsCommand: false,

@@ -1,0 +1,368 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { layerFromPath } from "./Storage.ts";
+import {
+  beginDesktopBoot,
+  commitDesktopBoot,
+  CURRENT_DOMAIN_SCHEMA_VERSION,
+  prepareDesktopInstall,
+  checkCompatibility,
+  readMarker,
+  recoverUpdate,
+  runUpdate,
+  SEMANGGI_IDENTITY,
+  SimulatedCrash,
+  verifyBundle,
+  type ReleaseManifest,
+  type UpdateInput,
+  type UpdateState,
+} from "./UpdateCoordinator.ts";
+
+const target = { os: "linux", arch: "x64" };
+const BUILD = { semanggi: "0.1.0", t3Tag: "v0.1.7", t3Commit: "7f0f4f1722" };
+const candidate: ReleaseManifest = {
+  semanggiVersion: "0.2.0",
+  t3Tag: "v0.1.8",
+  t3Commit: "abc",
+  productCommit: "def",
+  domainSchemaVersion: 27,
+  workerProtocol: 1,
+  modelDigest: "digest",
+  target,
+  artifactSha256: "",
+  workerSha256: "",
+  signing: "unsigned",
+  feedUrl: `https://${SEMANGGI_IDENTITY.updateFeedHost}/feed`,
+};
+
+const query = (path: string, sqlText: string) => {
+  const db = new NodeSqlite.DatabaseSync(path, { readOnly: true });
+  try {
+    return (db.prepare(sqlText).get() as { c: number }).c;
+  } finally {
+    db.close();
+  }
+};
+
+const setup = (dir: string) =>
+  Effect.gen(function* () {
+    const domainDbPath = NodePath.join(dir, "live", "semanggi.sqlite");
+    const nativeDbPath = NodePath.join(dir, "live", "statev2.sqlite");
+    NodeFS.mkdirSync(NodePath.join(dir, "live", "attachments"), { recursive: true });
+    yield* Effect.void.pipe(Effect.provide(layerFromPath(domainDbPath)));
+    const native = new NodeSqlite.DatabaseSync(nativeDbPath);
+    native.exec(
+      "CREATE TABLE projection_threads(thread_id TEXT); INSERT INTO projection_threads VALUES ('t1')",
+    );
+    native.close();
+    const events: string[] = [];
+    // Candidate "migration": adds data to both stores, as a forward migration would.
+    const migrate = () => {
+      const d = new NodeSqlite.DatabaseSync(domainDbPath);
+      d.exec("INSERT INTO sh_projects(id,name,normalized_name) VALUES ('new','New','new')");
+      d.close();
+      const n = new NodeSqlite.DatabaseSync(nativeDbPath);
+      n.exec("INSERT INTO projection_threads VALUES ('t2')");
+      n.close();
+    };
+    const base = (overrides: Partial<UpdateInput["hooks"]> = {}): UpdateInput => ({
+      profileDir: NodePath.join(dir, "profile"),
+      domainDbPath,
+      nativeDbPath,
+      attachmentsDir: NodePath.join(dir, "live", "attachments"),
+      backupRoot: NodePath.join(dir, "backups"),
+      current: { build: BUILD, domainSchemaVersion: 26, workerProtocol: 1, target },
+      candidate,
+      hooks: {
+        stopWriters: async () => void events.push("stop"),
+        trialMigrate: async () => migrate(),
+        readiness: async () => true,
+        swapRuntime: async () => void events.push("swap"),
+        restoreRuntime: async () => void events.push("restoreRuntime"),
+        resumeWriters: async () => void events.push("resume"),
+        ...overrides,
+      },
+    });
+    const counts = () => ({
+      projects: query(domainDbPath, "SELECT COUNT(*) c FROM sh_projects"),
+      threads: query(nativeDbPath, "SELECT COUNT(*) c FROM projection_threads"),
+    });
+    return { domainDbPath, nativeDbPath, events, base, counts };
+  });
+
+const cleanup = (dir: string) =>
+  Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+const tmp = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-update-"));
+
+it.effect("T3-SH-063: successful trial commits and does not restore data", () => {
+  const dir = tmp();
+  return Effect.gen(function* () {
+    const s = yield* setup(dir);
+    const result = yield* Effect.promise(() => runUpdate(s.base()));
+    assert.equal(result.status, "committed");
+    assert.deepEqual(s.counts(), { projects: 2, threads: 2 });
+    assert.equal(readMarker(NodePath.join(dir, "profile"))?.state, "COMMITTED");
+    assert.deepEqual(s.events, ["stop", "swap", "resume"]);
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});
+
+it.effect("T3-SH-063: failed trial or readiness restores BOTH databases before commit", () => {
+  const dir = tmp();
+  return Effect.gen(function* () {
+    const s = yield* setup(dir);
+    const before = s.counts();
+    const notReady = yield* Effect.promise(() =>
+      runUpdate(s.base({ readiness: async () => false })),
+    );
+    assert.deepEqual(notReady, { status: "rolled_back", reason: "readiness_failed" });
+    assert.deepEqual(s.counts(), before);
+    // Migration fails midway: domain already changed, native migration throws.
+    const partial = yield* Effect.promise(() =>
+      runUpdate(
+        s.base({
+          trialMigrate: async () => {
+            const d = new NodeSqlite.DatabaseSync(s.domainDbPath);
+            d.exec(
+              "INSERT INTO sh_projects(id,name,normalized_name) VALUES ('half','Half','half')",
+            );
+            d.close();
+            throw new Error("native_migration_failed");
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(partial, { status: "rolled_back", reason: "native_migration_failed" });
+    assert.deepEqual(s.counts(), before);
+    assert.equal(query(s.domainDbPath, "SELECT COUNT(*) c FROM sh_projects WHERE id='half'"), 0);
+    assert.equal(readMarker(NodePath.join(dir, "profile"))?.state, "ROLLED_BACK");
+    assert.include(s.events, "restoreRuntime");
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});
+
+it.effect.each([
+  "PREPARED",
+  "BACKED_UP",
+  "TRIALING",
+  "COMMITTED",
+] as const satisfies ReadonlyArray<UpdateState>)(
+  "T3-SH-063: crash after marker %s recovers deterministically",
+  (state) => {
+    const dir = tmp();
+    return Effect.gen(function* () {
+      const s = yield* setup(dir);
+      const before = s.counts();
+      const error = yield* Effect.promise(() =>
+        runUpdate({ ...s.base(), crashAfter: state }).catch((e: unknown) => e),
+      );
+      assert.isTrue(error instanceof SimulatedCrash);
+      // Simulate whatever a half-run trial may have written after the crash point.
+      if (state !== "PREPARED" && state !== "BACKED_UP") {
+        const d = new NodeSqlite.DatabaseSync(s.domainDbPath);
+        d.exec("INSERT INTO sh_projects(id,name,normalized_name) VALUES ('crashdata','C','c')");
+        d.close();
+      }
+      const outcome = yield* Effect.promise(() =>
+        recoverUpdate({ ...s.base(), supportedDomainVersion: 27 }),
+      );
+      if (state === "COMMITTED") {
+        assert.equal(outcome.action, "forward_only");
+        // post-commit data is never rolled back automatically
+        assert.equal(
+          query(s.domainDbPath, "SELECT COUNT(*) c FROM sh_projects WHERE id='crashdata'"),
+          1,
+        );
+      } else {
+        assert.deepEqual(outcome, { action: "rolled_back", from: state });
+        assert.deepEqual(s.counts(), before);
+        assert.equal(
+          query(s.domainDbPath, "SELECT COUNT(*) c FROM sh_projects WHERE id='crashdata'"),
+          0,
+        );
+      }
+      // recovery is idempotent
+      const again = yield* Effect.promise(() =>
+        recoverUpdate({ ...s.base(), supportedDomainVersion: 27 }),
+      );
+      assert.equal(again.action, state === "COMMITTED" ? "forward_only" : "none");
+    }).pipe(Effect.ensuring(cleanup(dir)));
+  },
+);
+
+it.effect("T3-SH-063: tampered snapshot is not restored over live data", () => {
+  const dir = tmp();
+  return Effect.gen(function* () {
+    const s = yield* setup(dir);
+    yield* Effect.promise(() =>
+      runUpdate({ ...s.base(), crashAfter: "TRIALING" }).catch(() => undefined),
+    );
+    const marker = readMarker(NodePath.join(dir, "profile"))!;
+    NodeFS.appendFileSync(NodePath.join(marker.backupDir, "native.sqlite"), "x");
+    const outcome = yield* Effect.promise(() =>
+      recoverUpdate({ ...s.base(), supportedDomainVersion: 27 }),
+    );
+    assert.equal(outcome.action, "needs_operator");
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});
+
+it("T3-SH-063: compatibility, upstream-feed refusal and bundle hashes", () => {
+  const cur = { domainSchemaVersion: 26, workerProtocol: 1, target };
+  assert.deepEqual(checkCompatibility(cur, candidate), { ok: true, migration: "forward" });
+  assert.deepEqual(checkCompatibility(cur, { ...candidate, domainSchemaVersion: 26 }), {
+    ok: true,
+    migration: "none",
+  });
+  assert.deepEqual(checkCompatibility(cur, { ...candidate, domainSchemaVersion: 25 }), {
+    ok: false,
+    reason: "schema_downgrade",
+  });
+  assert.deepEqual(checkCompatibility(cur, { ...candidate, workerProtocol: 2 }), {
+    ok: false,
+    reason: "worker_protocol_mismatch",
+  });
+  assert.deepEqual(
+    checkCompatibility(cur, { ...candidate, target: { os: "darwin", arch: "arm64" } }),
+    { ok: false, reason: "target_mismatch" },
+  );
+  assert.deepEqual(
+    checkCompatibility(cur, { ...candidate, feedUrl: "https://t3.codes/releases" }),
+    { ok: false, reason: "upstream_feed_not_allowed" },
+  );
+  assert.deepEqual(
+    checkCompatibility(cur, { ...candidate, feedUrl: "https://evil.example/feed" }),
+    { ok: false, reason: "feed_host_not_semanggi" },
+  );
+  assert.deepEqual(checkCompatibility(cur, { ...candidate, feedUrl: "nope" }), {
+    ok: false,
+    reason: "feed_url_invalid",
+  });
+
+  const dir = tmp();
+  const artifact = NodePath.join(dir, "app.bin");
+  const worker = NodePath.join(dir, "worker.bin");
+  NodeFS.writeFileSync(artifact, "A");
+  NodeFS.writeFileSync(worker, "W");
+  const hash = (t: string) =>
+    require("node:crypto").createHash("sha256").update(t).digest("hex") as string;
+  const manifest = { ...candidate, artifactSha256: hash("A"), workerSha256: hash("W") };
+  assert.deepEqual(verifyBundle({ artifactPath: artifact, workerPath: worker }, manifest), {
+    ok: true,
+  });
+  NodeFS.writeFileSync(worker, "W2");
+  assert.deepEqual(verifyBundle({ artifactPath: artifact, workerPath: worker }, manifest), {
+    ok: false,
+    reason: "worker_hash_mismatch",
+  });
+  NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+it.effect("T3-SH-063: an incompatible candidate is refused before anything is touched", () => {
+  const dir = tmp();
+  return Effect.gen(function* () {
+    const s = yield* setup(dir);
+    const result = yield* Effect.promise(() =>
+      runUpdate({ ...s.base(), candidate: { ...candidate, workerProtocol: 9 } }),
+    );
+    assert.deepEqual(result, { status: "refused", reason: "worker_protocol_mismatch" });
+    assert.deepEqual(s.events, []);
+    assert.isNull(readMarker(NodePath.join(dir, "profile")));
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});
+
+it.effect(
+  "T3-SH-063: desktop phases back up before install, trial on first boot, commit when ready",
+  () => {
+    const dir = tmp();
+    return Effect.gen(function* () {
+      const s = yield* setup(dir);
+      const paths = {
+        runtimeDir: NodePath.join(dir, "runtime"),
+        stateDir: NodePath.dirname(s.domainDbPath),
+        backupRoot: NodePath.join(dir, "backups"),
+      };
+      NodeFS.renameSync(s.nativeDbPath, NodePath.join(paths.stateDir, "statev2.sqlite"));
+      const before = s.counts();
+      const build = { semanggi: "0.1.7", t3Tag: "v0.1.7", t3Commit: "x" };
+      assert.equal(prepareDesktopInstall(paths, { build, toVersion: "0.1.8" }).status, "prepared");
+      assert.equal(readMarker(paths.runtimeDir)?.state, "BACKED_UP");
+      // New build boots: trial starts; migration then half-changes the data and the backend never becomes ready.
+      assert.deepEqual(
+        beginDesktopBoot(paths, {
+          appVersion: "0.1.8",
+          supportedDomainVersion: CURRENT_DOMAIN_SCHEMA_VERSION,
+        }),
+        { action: "trial_started" },
+      );
+      const d = new NodeSqlite.DatabaseSync(s.domainDbPath);
+      d.exec("INSERT INTO sh_projects(id,name,normalized_name) VALUES ('half','H','h')");
+      d.close();
+      assert.deepEqual(
+        beginDesktopBoot(paths, {
+          appVersion: "0.1.8",
+          supportedDomainVersion: CURRENT_DOMAIN_SCHEMA_VERSION,
+        }),
+        { action: "restored", reason: "trial_never_committed" },
+      );
+      assert.deepEqual(s.counts(), before);
+      assert.deepEqual(
+        beginDesktopBoot(paths, {
+          appVersion: "0.1.8",
+          supportedDomainVersion: CURRENT_DOMAIN_SCHEMA_VERSION,
+        }),
+        { action: "none" },
+      );
+
+      // Second attempt succeeds: ready commits, a later boot leaves data alone.
+      prepareDesktopInstall(paths, { build, toVersion: "0.1.9" });
+      beginDesktopBoot(paths, { appVersion: "0.1.9", supportedDomainVersion: 26 });
+      assert.isTrue(commitDesktopBoot(paths));
+      assert.isFalse(commitDesktopBoot(paths));
+      assert.deepEqual(
+        beginDesktopBoot(paths, { appVersion: "0.1.9", supportedDomainVersion: 26 }),
+        { action: "none" },
+      );
+
+      // Install that never happened (old build starts again) does not restore data.
+      prepareDesktopInstall(paths, { build: { ...build, semanggi: "0.1.9" }, toVersion: "0.2.0" });
+      const d2 = new NodeSqlite.DatabaseSync(s.domainDbPath);
+      d2.exec("INSERT INTO sh_projects(id,name,normalized_name) VALUES ('later','L','l')");
+      d2.close();
+      assert.deepEqual(
+        beginDesktopBoot(paths, { appVersion: "0.1.9", supportedDomainVersion: 26 }),
+        { action: "none" },
+      );
+      assert.equal(query(s.domainDbPath, "SELECT COUNT(*) c FROM sh_projects WHERE id='later'"), 1);
+    }).pipe(Effect.ensuring(cleanup(dir)));
+  },
+);
+
+it.effect(
+  "T3-SH-063: the desktop schema constant tracks Storage.ts and a missing store skips the backup",
+  () => {
+    const dir = tmp();
+    return Effect.gen(function* () {
+      const s = yield* setup(dir);
+      assert.equal(
+        query(s.domainDbPath, "SELECT MAX(version) c FROM sh_migrations"),
+        CURRENT_DOMAIN_SCHEMA_VERSION,
+      );
+      const empty = {
+        runtimeDir: NodePath.join(dir, "r2"),
+        stateDir: NodePath.join(dir, "none"),
+        backupRoot: NodePath.join(dir, "b2"),
+      };
+      assert.deepEqual(
+        prepareDesktopInstall(empty, {
+          build: { semanggi: "a", t3Tag: "a", t3Commit: "a" },
+          toVersion: "b",
+        }),
+        { status: "skipped" },
+      );
+      assert.isNull(readMarker(empty.runtimeDir));
+    }).pipe(Effect.ensuring(cleanup(dir)));
+  },
+);

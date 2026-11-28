@@ -29,6 +29,7 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
+import * as SemanggiUpdateGuard from "../updates/SemanggiUpdateGuard.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
@@ -195,6 +196,10 @@ const bootstrap = Effect.gen(function* () {
     return;
   }
 
+  const bootOutcome = yield* SemanggiUpdateGuard.beginBoot(environment);
+  if (bootOutcome.action !== "none") {
+    yield* logBootstrapInfo("semanggi update guard", { ...bootOutcome });
+  }
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const primaryBackend = yield* pool.primary;
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;

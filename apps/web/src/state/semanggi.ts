@@ -32,3 +32,34 @@ export const semanggiOpenSource = createEnvironmentRpcCommand(connectionAtomRunt
   label: "semanggi:open-source",
   tag: WS_METHODS.semanggiOpenSource,
 });
+
+export const semanggiContextSend = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "semanggi:context-send",
+  tag: WS_METHODS.semanggiContextSend,
+});
+
+export const semanggiContextLineage = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "semanggi:context-lineage",
+  tag: WS_METHODS.semanggiContextLineage,
+});
+
+export const semanggiSourceAdmission = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "semanggi:source-admission",
+  tag: WS_METHODS.semanggiSourceAdmission,
+});
+
+// Client-guarded RPCs, so they run as commands.
+export const semanggiBrainState = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "semanggi:brain-state",
+  tag: WS_METHODS.semanggiBrainState,
+});
+
+export const semanggiBrainCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "semanggi:brain-command",
+  tag: WS_METHODS.semanggiBrainCommand,
+});
+
+export const semanggiControl = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "semanggi:control",
+  tag: WS_METHODS.semanggiControl,
+});

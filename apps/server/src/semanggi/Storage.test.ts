@@ -23,7 +23,7 @@ it.effect(
       yield* Effect.sync(() => {
         const db = new NodeSqlite.DatabaseSync(path);
         db.exec(
-          "ALTER TABLE sh_reconciliation_items DROP COLUMN will_create; ALTER TABLE sh_reconciliation_items DROP COLUMN session_id; ALTER TABLE sh_ingestion_checkpoints RENAME TO sh_ingestion_checkpoints_v15_seed; CREATE TABLE sh_ingestion_checkpoints (environment_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL CHECK (cursor >= 0), high_water INTEGER NOT NULL CHECK (high_water >= 0), state TEXT NOT NULL CHECK (state IN ('CATCHING_UP', 'RECONCILING'))); INSERT INTO sh_ingestion_checkpoints SELECT environment_id,cursor,high_water,state FROM sh_ingestion_checkpoints_v15_seed; DROP TABLE sh_ingestion_checkpoints_v15_seed; DELETE FROM sh_migrations WHERE version IN (14,15,16,17,18)",
+          "ALTER TABLE sh_reconciliation_items DROP COLUMN will_create; ALTER TABLE sh_reconciliation_items DROP COLUMN session_id; ALTER TABLE sh_ingestion_checkpoints RENAME TO sh_ingestion_checkpoints_v15_seed; CREATE TABLE sh_ingestion_checkpoints (environment_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL CHECK (cursor >= 0), high_water INTEGER NOT NULL CHECK (high_water >= 0), state TEXT NOT NULL CHECK (state IN ('CATCHING_UP', 'RECONCILING'))); INSERT INTO sh_ingestion_checkpoints SELECT environment_id,cursor,high_water,state FROM sh_ingestion_checkpoints_v15_seed; DROP TABLE sh_ingestion_checkpoints_v15_seed; DELETE FROM sh_migrations WHERE version IN (14,15,16,17,18,19,20,21,22,23,24,25,26)",
         );
         db.close();
       });
@@ -414,7 +414,10 @@ it.effect("reopens a migrated on-disk profile and rejects a future migration", (
       }>`SELECT version FROM sh_migrations ORDER BY version`;
       assert.deepEqual(
         versions.map(({ version }) => version),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+        [
+          1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+          26,
+        ],
       );
       assert.isTrue((yield* Repository.listProjects()).some(({ id }) => id === "persisted"));
       const commands = yield* sql`SELECT * FROM sh_commands`;
@@ -474,7 +477,7 @@ it.effect("upgrades the v14 checkpoint constraint and permits LIVE only after mi
     yield* Effect.sync(() => {
       const db = new NodeSqlite.DatabaseSync(path);
       db.exec(
-        "ALTER TABLE sh_ingestion_checkpoints RENAME TO sh_ingestion_checkpoints_v15_seed; CREATE TABLE sh_ingestion_checkpoints (environment_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL CHECK (cursor >= 0), high_water INTEGER NOT NULL CHECK (high_water >= 0), state TEXT NOT NULL CHECK (state IN ('CATCHING_UP', 'RECONCILING'))); INSERT INTO sh_ingestion_checkpoints VALUES ('env',4,4,'CATCHING_UP'); DROP TABLE sh_ingestion_checkpoints_v15_seed; DELETE FROM sh_migrations WHERE version IN (15,16,17,18)",
+        "ALTER TABLE sh_ingestion_checkpoints RENAME TO sh_ingestion_checkpoints_v15_seed; CREATE TABLE sh_ingestion_checkpoints (environment_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL CHECK (cursor >= 0), high_water INTEGER NOT NULL CHECK (high_water >= 0), state TEXT NOT NULL CHECK (state IN ('CATCHING_UP', 'RECONCILING'))); INSERT INTO sh_ingestion_checkpoints VALUES ('env',4,4,'CATCHING_UP'); DROP TABLE sh_ingestion_checkpoints_v15_seed; DELETE FROM sh_migrations WHERE version IN (15,16,17,18,19,20,21,22,23,24,25,26)",
       );
       db.close();
     });
@@ -484,6 +487,32 @@ it.effect("upgrades the v14 checkpoint constraint and permits LIVE only after mi
       assert.deepEqual(yield* sql`SELECT cursor,state FROM sh_ingestion_checkpoints`, [
         { cursor: 4, state: "LIVE" },
       ]);
+    }).pipe(Effect.provide(layerFromPath(path)));
+  }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))));
+});
+
+it.effect("upgrades existing vector generations without inventing a model digest", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-vector-upgrade-"));
+  const path = NodePath.join(dir, "semanggi.sqlite");
+  return Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO sh_vector_chunks(generation,environment_id,thread_id,message_id,ordinal,record_id,source_sequence,source_hash,chunker_version,start_offset,end_offset,content_hash,record_version,deleted)
+        VALUES ('old','env','thread','message',0,'record',1,'source','chunker',0,4,'hash',1,0)`;
+    }).pipe(Effect.provide(layerFromPath(path)));
+    yield* Effect.sync(() => {
+      const db = new NodeSqlite.DatabaseSync(path);
+      db.exec(
+        "DROP TABLE sh_vector_generations; DELETE FROM sh_migrations WHERE version IN (19,20,21,22,23,24,25,26)",
+      );
+      db.close();
+    });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepEqual(yield* sql`SELECT generation,model_digest FROM sh_vector_generations`, [
+        { generation: "old", model_digest: "legacy-unverified" },
+      ]);
+      assert.equal((yield* sql`SELECT record_id FROM sh_vector_chunks`).length, 1);
     }).pipe(Effect.provide(layerFromPath(path)));
   }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))));
 });

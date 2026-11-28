@@ -11,6 +11,8 @@ import {
   ProviderInstanceId,
   WS_METHODS,
   WsServerRefreshProvidersRpc,
+  WsSemanggiBrainCommandRpc,
+  WsSemanggiBrainStateRpc,
   WsSubscribeServerConfigRpc,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
@@ -23,6 +25,7 @@ import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Semanggi from "./semanggi/Service.ts";
+import * as SemanggiIntegration from "./semanggi/NativeIntegrationService.ts";
 import * as SemanggiStorage from "./semanggi/Storage.ts";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
@@ -1165,6 +1168,160 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       [[[snapshotFor("/b", "2026-10-25T00:00:00.000Z")], []]],
     );
     yield* server.write(0, { _tag: "Interrupt", requestId: configRequest, interruptors: [] });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+    Effect.scoped,
+  ),
+);
+
+// The Brain RPCs hand the live provider snapshot, environment id, and caller to the service; nothing else.
+it.effect("routes Brain RPCs to the integration service with the live provider snapshot", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claude-brain");
+    const provider = {
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    } satisfies ServerProvider;
+    const responses = yield* Queue.unbounded<unknown>();
+    const calls: Array<unknown> = [];
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([provider]),
+        streamChanges: Stream.empty,
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({
+        current: Effect.succeed([]),
+        streamChanges: Stream.make([]),
+      }),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        scratchRoot: Effect.succeedNone,
+        namedProjectsRoot: process.cwd(),
+      }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("brain-env"),
+          label: "Brain test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.succeed(
+        SemanggiIntegration.NativeIntegrationService,
+        SemanggiIntegration.NativeIntegrationService.of({
+          brainStatePublic: (
+            environmentId: string,
+            providers: ReadonlyArray<{ readonly instanceId: string }>,
+            raw: unknown,
+          ) =>
+            Effect.sync(() => {
+              calls.push(["state", environmentId, providers.map((p) => p.instanceId), raw]);
+              return {
+                mode: "manual" as const,
+                allowUnknownQuota: true,
+                registry: [],
+                map: null,
+                bootstrap: null,
+                managedPaths: ["context.send"],
+                nativeOnlyPaths: [],
+                decisions: [],
+              };
+            }),
+          brainCommandPublic: (
+            environmentId: string,
+            actor: string,
+            providers: ReadonlyArray<unknown>,
+            raw: unknown,
+          ) =>
+            Effect.sync(() => {
+              calls.push(["command", environmentId, actor, providers.length, raw]);
+              return { revision: 7 };
+            }),
+        } as unknown as SemanggiIntegration.NativeIntegrationService["Service"]),
+      ),
+    );
+    const server = yield* RpcServer.makeNoSerialization(
+      RpcGroup.make(WsSemanggiBrainStateRpc, WsSemanggiBrainCommandRpc),
+      {
+        onFromServer: (response) =>
+          response._tag === "Exit" && response.exit._tag === "Success"
+            ? Queue.offer(responses, response.exit.value)
+            : Effect.void,
+      },
+    ).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("brain-session"),
+            subject: "brain-test",
+            method: "browser-session-cookie",
+            scopes: [],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(
+          Layer.provide(services),
+          Layer.provide(
+            Semanggi.layer.pipe(Layer.provide(SemanggiStorage.layerFromPath(":memory:"))),
+          ),
+        ),
+      ),
+    );
+    yield* server.write(0, {
+      _tag: "Request",
+      id: RpcMessage.RequestId("brain-state"),
+      tag: WS_METHODS.semanggiBrainState,
+      payload: { environmentId: "brain-env" },
+      headers: Headers.empty,
+    });
+    const state = (yield* Queue.take(responses)) as { readonly mode: string };
+    assert.equal(state.mode, "manual");
+    yield* server.write(0, {
+      _tag: "Request",
+      id: RpcMessage.RequestId("brain-command"),
+      tag: WS_METHODS.semanggiBrainCommand,
+      payload: {
+        type: "settings",
+        environmentId: "brain-env",
+        mode: "manual",
+        allowUnknownQuota: true,
+      },
+      headers: Headers.empty,
+    });
+    assert.deepEqual(yield* Queue.take(responses), { revision: 7 });
+    assert.deepEqual(calls, [
+      ["state", "brain-env", [instanceId], { environmentId: "brain-env" }],
+      [
+        "command",
+        "brain-env",
+        "brain-session",
+        1,
+        { type: "settings", environmentId: "brain-env", mode: "manual", allowUnknownQuota: true },
+      ],
+    ]);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

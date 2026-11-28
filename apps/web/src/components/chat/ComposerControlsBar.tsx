@@ -1,4 +1,5 @@
 import type { ChatComposerProps } from "./ChatComposer";
+import { SemanggiBrainDialog } from "../sidebar/SemanggiBrainDialog";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
@@ -269,6 +270,7 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      <SemanggiBrainDialog environmentId={environmentId} />
 
       <>
         {restingBlockDefs.map((def, index) => {

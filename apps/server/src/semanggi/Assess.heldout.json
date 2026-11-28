@@ -1,0 +1,89 @@
+{
+  "description": "Set held-out T3-SH-043: 12 perintah baru, dilabeli sebelum rules/model dijalankan terhadapnya. Rules ditulis tanpa melihat set ini.",
+  "items": [
+    {
+      "id": 101,
+      "lang": "id",
+      "text": "buka thread terakhir di project Alpha",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 102,
+      "lang": "en",
+      "text": "move the Cleanup session to section Archive",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 103,
+      "lang": "id",
+      "text": "ringkas diskusi kemarin menjadi tiga poin",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 104,
+      "lang": "en",
+      "text": "what does the acronym CRUD stand for?",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    },
+    {
+      "id": 105,
+      "lang": "id",
+      "text": "ubah fungsi hitungTotal agar menangani nilai kosong dan tambahkan tes",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 106,
+      "lang": "en",
+      "text": "fix the off-by-one error in the pagination helper",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 107,
+      "lang": "id",
+      "text": "buat rencana pemecahan monolit menjadi layanan terpisah dengan urutan risiko",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 108,
+      "lang": "en",
+      "text": "reset every user password in production and rotate all signing keys",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 109,
+      "lang": "id",
+      "text": "kenapa build gagal hanya di CI dan bagaimana memperbaikinya",
+      "reasoningNeed": "medium",
+      "criticality": "medium"
+    },
+    {
+      "id": 110,
+      "lang": "en",
+      "text": "rename project Gamma to Delta",
+      "reasoningNeed": "none",
+      "criticality": "low"
+    },
+    {
+      "id": 111,
+      "lang": "id",
+      "text": "evaluasi apakah kita sebaiknya pindah ke arsitektur event sourcing",
+      "reasoningNeed": "high",
+      "criticality": "high"
+    },
+    {
+      "id": 112,
+      "lang": "en",
+      "text": "summarize the open questions in this session",
+      "reasoningNeed": "low",
+      "criticality": "low"
+    }
+  ]
+}

@@ -45,6 +45,12 @@ import {
   SemanggiPendingCreatesResult,
   SemanggiSearchResult,
   SemanggiOpenSourceResult,
+  SemanggiContextSendResult,
+  SemanggiContextLineageResult,
+  SemanggiSourceAdmissionResult,
+  SemanggiBrainStateResult,
+  SemanggiBrainCommandResult,
+  SemanggiControlResult,
   SemanggiCatalog,
   SemanggiDomainMutation,
   SemanggiDomainMutationResult,
@@ -517,6 +523,12 @@ export const WS_METHODS = {
   semanggiPendingCreates: "semanggi.thread.pendingCreates",
   semanggiSearch: "semanggi.search",
   semanggiOpenSource: "semanggi.search.openSource",
+  semanggiContextSend: "semanggi.context.send",
+  semanggiContextLineage: "semanggi.context.lineage",
+  semanggiSourceAdmission: "semanggi.source.admission",
+  semanggiBrainState: "semanggi.brain.state",
+  semanggiBrainCommand: "semanggi.brain.command",
+  semanggiControl: "semanggi.control",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
@@ -703,6 +715,42 @@ const WsSemanggiSearchRpc = Rpc.make(WS_METHODS.semanggiSearch, {
 const WsSemanggiOpenSourceRpc = Rpc.make(WS_METHODS.semanggiOpenSource, {
   payload: Schema.Unknown,
   success: SemanggiOpenSourceResult,
+  error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSemanggiContextSendRpc = Rpc.make(WS_METHODS.semanggiContextSend, {
+  payload: Schema.Unknown,
+  success: SemanggiContextSendResult,
+  error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSemanggiContextLineageRpc = Rpc.make(WS_METHODS.semanggiContextLineage, {
+  payload: Schema.Unknown,
+  success: SemanggiContextLineageResult,
+  error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSemanggiSourceAdmissionRpc = Rpc.make(WS_METHODS.semanggiSourceAdmission, {
+  payload: Schema.Unknown,
+  success: SemanggiSourceAdmissionResult,
+  error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
+});
+
+export const WsSemanggiBrainStateRpc = Rpc.make(WS_METHODS.semanggiBrainState, {
+  payload: Schema.Unknown,
+  success: SemanggiBrainStateResult,
+  error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
+});
+
+export const WsSemanggiBrainCommandRpc = Rpc.make(WS_METHODS.semanggiBrainCommand, {
+  payload: Schema.Unknown,
+  success: SemanggiBrainCommandResult,
+  error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSemanggiControlRpc = Rpc.make(WS_METHODS.semanggiControl, {
+  payload: Schema.Unknown,
+  success: SemanggiControlResult,
   error: Schema.Union([SemanggiRequestError, EnvironmentAuthorizationError]),
 });
 
@@ -2073,6 +2121,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsSemanggiPendingCreatesRpc,
   WsSemanggiSearchRpc,
   WsSemanggiOpenSourceRpc,
+  WsSemanggiContextSendRpc,
+  WsSemanggiContextLineageRpc,
+  WsSemanggiSourceAdmissionRpc,
+  WsSemanggiBrainStateRpc,
+  WsSemanggiBrainCommandRpc,
+  WsSemanggiControlRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsServerUpdateProviderRpc,

@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as SemanggiUpdateGuard from "./SemanggiUpdateGuard.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
@@ -822,6 +823,14 @@ export const make = Effect.gen(function* () {
             (instance) => instance.stop({ timeout: Duration.seconds(5) }),
             { concurrency: "unbounded" },
           );
+          const semanggiBackup = yield* SemanggiUpdateGuard.prepareInstall(
+            environment,
+            downloadedVersion ?? "unknown",
+          );
+          if (semanggiBackup.status === "failed") {
+            yield* recoverFailedInstall(`Semanggi data backup failed: ${semanggiBackup.reason}`);
+            return { accepted: true, completed: false, failed: true };
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,

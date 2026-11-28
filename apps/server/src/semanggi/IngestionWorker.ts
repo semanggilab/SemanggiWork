@@ -16,6 +16,7 @@ export const tick = Effect.fn("semanggi.ingestionWorker.tick")(function* () {
   }
   if (!page.hasMore) yield* integration.resolvePendingDiscovery(environmentId);
   const refresh = yield* integration.refreshOne(environmentId);
+  yield* integration.indexOnce(environmentId);
   const live = page.hasMore ? false : yield* integration.markLiveIfIdle(environmentId);
   return {
     state: live ? ("LIVE" as const) : ("CATCHING_UP" as const),

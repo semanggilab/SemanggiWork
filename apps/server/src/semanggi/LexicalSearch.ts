@@ -115,7 +115,11 @@ export const search = Effect.fn("semanggi.lexicalSearch.search")(function* (inpu
       WHERE b.environment_id=${input.environmentId}
       AND b.t3_thread_id=${hit.threadId} AND b.binding_state='bound' AND s.id=${row.session_id}
       AND s.project_id=${row.project_id} AND s.mode=${row.mode} AND p.archived_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM sh_thread_create_operations op WHERE op.session_id=s.id AND op.state != 'BOUND')`;
+      AND NOT EXISTS (SELECT 1 FROM sh_thread_create_operations op WHERE op.session_id=s.id AND op.state != 'BOUND')
+      AND (${hit.messageId ?? null} IS NULL OR NOT EXISTS (
+        SELECT 1 FROM sh_source_admissions a WHERE a.environment_id=b.environment_id AND a.thread_id=b.t3_thread_id AND a.message_id=${hit.messageId ?? null}
+        AND (a.state!='allowed' OR a.project_id!=s.project_id OR NOT EXISTS (SELECT 1 FROM sh_message_projection m WHERE m.environment_id=a.environment_id AND m.thread_id=a.thread_id AND m.message_id=a.message_id AND m.deleted=0 AND m.source_sequence=a.source_sequence AND m.content_hash=a.source_hash))
+      ))`;
     if (!stillScoped.length) continue;
     seen.add(hit.threadId);
     matches.push({
@@ -211,7 +215,11 @@ export const openSource = Effect.fn("semanggi.lexicalSearch.openSource")(functio
     JOIN sh_projects p ON p.id=s.project_id WHERE b.environment_id=${input.environmentId}
     AND b.t3_thread_id=${binding.thread_id} AND b.binding_state='bound' AND s.id=${input.sessionId}
     AND s.project_id=${binding.project_id} AND s.mode=${binding.mode} AND p.archived_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM sh_thread_create_operations op WHERE op.session_id=s.id AND op.state != 'BOUND')`;
+    AND NOT EXISTS (SELECT 1 FROM sh_thread_create_operations op WHERE op.session_id=s.id AND op.state != 'BOUND')
+    AND (${input.messageId ?? null} IS NULL OR NOT EXISTS (
+      SELECT 1 FROM sh_source_admissions a WHERE a.environment_id=b.environment_id AND a.thread_id=b.t3_thread_id AND a.message_id=${input.messageId ?? null}
+      AND (a.state!='allowed' OR a.project_id!=s.project_id OR NOT EXISTS (SELECT 1 FROM sh_message_projection m WHERE m.environment_id=a.environment_id AND m.thread_id=a.thread_id AND m.message_id=a.message_id AND m.deleted=0 AND m.source_sequence=a.source_sequence AND m.content_hash=a.source_hash))
+    ))`;
   if (!stillScoped.length)
     return yield* new SearchScopeError({ message: "Search scope changed while opening source." });
   return {

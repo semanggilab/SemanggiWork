@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -8,6 +9,13 @@ import * as NativeAdapter from "./NativeAdapter.ts";
 import * as Coordinator from "./CreateCoordinator.ts";
 import * as Storage from "./Storage.ts";
 import * as Search from "./LexicalSearch.ts";
+import * as HybridSearch from "./HybridSearch.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as AdmissionPolicy from "./AdmissionPolicy.ts";
+import * as ContextPipeline from "./ContextPipeline.ts";
+import * as ContextDispatch from "./ContextDispatch.ts";
+import * as IndexRunner from "./IndexRunner.ts";
+import * as VectorWorker from "./VectorWorker.ts";
 import * as Ingestion from "./ReplayIngestion.ts";
 import * as EventStore from "../persistence/OrchestrationEventStore.ts";
 import * as Refresh from "./RefreshProjection.ts";
@@ -18,6 +26,16 @@ import {
   SemanggiRequestError,
   SemanggiSearchInput,
   SemanggiOpenSourceInput,
+  SemanggiContextSendInput,
+  SemanggiContextLineageInput,
+  SemanggiSourceAdmissionInput,
+  type SemanggiSourceAdmissionResult,
+  type SemanggiBrainStateResult,
+  type SemanggiBrainCommandResult,
+  type SemanggiControlResult,
+  type ServerProvider,
+  type SemanggiContextSendResult,
+  type SemanggiContextLineageResult,
   type SemanggiCreateStatus,
   type SemanggiPendingCreatesResult,
   type SemanggiSearchResult,
@@ -30,6 +48,9 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Reconciliation from "./Reconciliation.ts";
 import * as Discovery from "./Discovery.ts";
 import * as Inbox from "./ReplayInbox.ts";
+import * as BrainPublic from "./BrainPublic.ts";
+import * as ControlPublic from "./ControlPublic.ts";
+import * as BrainRegistry from "./BrainRegistry.ts";
 
 const decodeCreate = Schema.decodeUnknownEffect(SemanggiCreateThreadInput, {
   onExcessProperty: "error",
@@ -40,9 +61,21 @@ const decodeStatus = Schema.decodeUnknownEffect(SemanggiCreateStatusInput, {
 const decodePending = Schema.decodeUnknownEffect(SemanggiPendingCreatesInput, {
   onExcessProperty: "error",
 });
+const isContextDispatchError = Schema.is(ContextDispatch.ContextDispatchError);
+const isContextPipelineError = Schema.is(ContextPipeline.ContextPipelineError);
 const isSagaConflict = Schema.is(Saga.CreateSagaConflict);
 const isSearchScopeError = Schema.is(Search.SearchScopeError);
 const decodeSearch = Schema.decodeUnknownEffect(SemanggiSearchInput, { onExcessProperty: "error" });
+const decodeContextSend = Schema.decodeUnknownEffect(SemanggiContextSendInput, {
+  onExcessProperty: "error",
+});
+const decodeSourceAdmission = Schema.decodeUnknownEffect(SemanggiSourceAdmissionInput, {
+  onExcessProperty: "error",
+});
+const isAdmissionPolicyError = Schema.is(AdmissionPolicy.AdmissionPolicyError);
+const decodeContextLineage = Schema.decodeUnknownEffect(SemanggiContextLineageInput, {
+  onExcessProperty: "error",
+});
 const decodeOpenSource = Schema.decodeUnknownEffect(SemanggiOpenSourceInput, {
   onExcessProperty: "error",
 });
@@ -122,6 +155,42 @@ export class NativeIntegrationService extends Context.Service<
       Effect.Success<ReturnType<typeof Discovery.resolveVerifiedPending>>,
       Effect.Error<ReturnType<typeof Discovery.resolveVerifiedPending>>
     >;
+    readonly sendWithContextPublic: (
+      environmentId: string,
+      raw: unknown,
+      providers?: ReadonlyArray<ServerProvider>,
+    ) => Effect.Effect<SemanggiContextSendResult, SemanggiRequestError>;
+    readonly contextLineagePublic: (
+      environmentId: string,
+      raw: unknown,
+    ) => Effect.Effect<SemanggiContextLineageResult, SemanggiRequestError>;
+    readonly brainStatePublic: (
+      environmentId: string,
+      providers: ReadonlyArray<ServerProvider>,
+      raw: unknown,
+    ) => Effect.Effect<SemanggiBrainStateResult, SemanggiRequestError>;
+    readonly brainCommandPublic: (
+      environmentId: string,
+      actor: string,
+      providers: ReadonlyArray<ServerProvider>,
+      raw: unknown,
+    ) => Effect.Effect<SemanggiBrainCommandResult, SemanggiRequestError>;
+    readonly controlPublic: (
+      environmentId: string,
+      actor: string,
+      providers: ReadonlyArray<ServerProvider>,
+      raw: unknown,
+    ) => Effect.Effect<SemanggiControlResult, SemanggiRequestError>;
+    readonly setThreadAdmissionPublic: (
+      environmentId: string,
+      raw: unknown,
+    ) => Effect.Effect<SemanggiSourceAdmissionResult, SemanggiRequestError>;
+    readonly indexOnce: (
+      environmentId: string,
+    ) => Effect.Effect<
+      | Effect.Success<ReturnType<typeof IndexRunner.runOnce>>
+      | { readonly state: "DISABLED" | "FAILED" }
+    >;
     readonly markLiveIfIdle: (
       environmentId: string,
     ) => Effect.Effect<
@@ -131,11 +200,40 @@ export class NativeIntegrationService extends Context.Service<
   }
 >()("t3/semanggi/NativeIntegrationService") {}
 
+// Semantic search is optional: without these variables the service stays lexical-only.
+const vectorWorkerFromEnvironment = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const executable = env.SEMANGGI_VECTOR_WORKER;
+  const modelDir = env.SEMANGGI_MODEL_DIR;
+  const modelDigest = env.SEMANGGI_MODEL_DIGEST;
+  const indexDir = env.SEMANGGI_VECTOR_DIR;
+  if (!executable || !modelDir || !modelDigest || !indexDir)
+    return { worker: Option.none<VectorWorker.VectorWorker["Service"]>(), modelDigest: null };
+  const context = yield* Layer.build(
+    VectorWorker.layer({
+      executable,
+      modelDir,
+      indexDir,
+      modelDigest,
+      ...(env.SEMANGGI_ORT_DYLIB ? { ortLibrary: env.SEMANGGI_ORT_DYLIB } : {}),
+      timeoutMs: 30_000,
+    }),
+  ).pipe(Effect.option);
+  return {
+    worker: Option.map(context, (value) => Context.get(value, VectorWorker.VectorWorker)),
+    modelDigest,
+  };
+});
+
 const make = Effect.gen(function* () {
   const native = yield* NativeAdapter.NativeAdapter;
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.OrchestrationEventStore;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const configured = yield* vectorWorkerFromEnvironment;
+  const vectorWorker = Option.isSome(configured.worker)
+    ? configured.worker
+    : yield* Effect.serviceOption(VectorWorker.VectorWorker);
   return NativeIntegrationService.of({
     createOrRecover: Effect.fn("NativeIntegrationService.createOrRecover")((input) =>
       Coordinator.createOrRecover(input).pipe(
@@ -259,9 +357,15 @@ const make = Effect.gen(function* () {
         );
         if (input.environmentId !== environmentId)
           return yield* new SemanggiRequestError({ reason: "scope_mismatch" });
-        return yield* Search.search(input).pipe(
+        const search = HybridSearch.search(input).pipe(
           Effect.provideService(NativeAdapter.NativeAdapter, native),
           Effect.provideService(SqlClient.SqlClient, sql),
+        );
+        return yield* (
+          Option.isSome(vectorWorker)
+            ? search.pipe(Effect.provideService(VectorWorker.VectorWorker, vectorWorker.value))
+            : search
+        ).pipe(
           Effect.mapError(
             (error) =>
               new SemanggiRequestError({
@@ -330,6 +434,106 @@ const make = Effect.gen(function* () {
           Effect.provideService(SqlClient.SqlClient, sql),
         ),
     ),
+    sendWithContextPublic: Effect.fn("NativeIntegrationService.sendWithContextPublic")(
+      function* (environmentId, raw, providers) {
+        const input = yield* decodeContextSend(raw).pipe(
+          Effect.mapError(() => new SemanggiRequestError({ reason: "invalid_request" })),
+        );
+        if (input.environmentId !== environmentId)
+          return yield* new SemanggiRequestError({ reason: "scope_mismatch" });
+        const result = yield* ContextPipeline.sendWithContext({
+          ...input,
+          creationSource: "server",
+          ...(providers === undefined
+            ? {}
+            : { routing: { live: BrainRegistry.buildRegistry(providers) } }),
+        }).pipe(
+          Effect.provideService(NativeAdapter.NativeAdapter, native),
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError((error) =>
+            isContextDispatchError(error) && error.reason === "held_unknown_effect"
+              ? new SemanggiRequestError({ reason: "conflict" })
+              : isContextPipelineError(error) || isContextDispatchError(error)
+                ? new SemanggiRequestError({ reason: "invalid_request" })
+                : new SemanggiRequestError({ reason: "storage_error" }),
+          ),
+        );
+        return result;
+      },
+    ),
+    contextLineagePublic: Effect.fn("NativeIntegrationService.contextLineagePublic")(
+      function* (environmentId, raw) {
+        const input = yield* decodeContextLineage(raw).pipe(
+          Effect.mapError(() => new SemanggiRequestError({ reason: "invalid_request" })),
+        );
+        if (input.environmentId !== environmentId)
+          return yield* new SemanggiRequestError({ reason: "scope_mismatch" });
+        const rows = yield* sql<{
+          snapshotId: string;
+          commandId: string;
+          mode: "portable" | "native";
+          state: "ACCEPTED" | "NEEDS_RECONCILIATION" | "DISPATCHED";
+        }>`SELECT snapshot_id AS snapshotId,command_id AS commandId,mode,state FROM sh_context_dispatches
+          WHERE environment_id=${environmentId} AND session_id=${input.sessionId} ORDER BY rowid`.pipe(
+          Effect.mapError(() => new SemanggiRequestError({ reason: "storage_error" })),
+        );
+        return { dispatches: rows };
+      },
+    ),
+    brainStatePublic: Effect.fn("NativeIntegrationService.brainStatePublic")(
+      (environmentId, providers, raw) =>
+        BrainPublic.readState(environmentId, providers, raw).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        ),
+    ),
+    brainCommandPublic: Effect.fn("NativeIntegrationService.brainCommandPublic")(
+      (environmentId, actor, providers, raw) =>
+        BrainPublic.runCommand(environmentId, actor, providers, raw).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        ),
+    ),
+    controlPublic: Effect.fn("NativeIntegrationService.controlPublic")(
+      (environmentId, actor, providers, raw) =>
+        ControlPublic.runControl(environmentId, actor, providers, raw).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        ),
+    ),
+    setThreadAdmissionPublic: Effect.fn("NativeIntegrationService.setThreadAdmissionPublic")(
+      function* (environmentId, raw) {
+        const input = yield* decodeSourceAdmission(raw).pipe(
+          Effect.mapError(() => new SemanggiRequestError({ reason: "invalid_request" })),
+        );
+        if (input.environmentId !== environmentId)
+          return yield* new SemanggiRequestError({ reason: "scope_mismatch" });
+        return yield* AdmissionPolicy.setThreadAdmission(input).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError((error) =>
+            isAdmissionPolicyError(error)
+              ? new SemanggiRequestError({ reason: "invalid_request" })
+              : new SemanggiRequestError({ reason: "conflict" }),
+          ),
+        );
+      },
+    ),
+    indexOnce: Effect.fn("NativeIntegrationService.indexOnce")(function* (environmentId) {
+      yield* AdmissionPolicy.syncAutomatic(environmentId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.ignore,
+      );
+      if (Option.isNone(vectorWorker) || configured.modelDigest === null)
+        return { state: "DISABLED" as const };
+      return yield* IndexRunner.runOnce({
+        environmentId,
+        generation: `model-${configured.modelDigest.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}`,
+        modelDigest: configured.modelDigest,
+        maxJobs: 50,
+      }).pipe(
+        Effect.provideService(NativeAdapter.NativeAdapter, native),
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.provideService(VectorWorker.VectorWorker, vectorWorker.value),
+        Effect.orElseSucceed(() => ({ state: "FAILED" as const })),
+      );
+    }),
     markLiveIfIdle: Effect.fn("NativeIntegrationService.markLiveIfIdle")((environmentId) =>
       Inbox.markLiveIfIdle(environmentId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
     ),
