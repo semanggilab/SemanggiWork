@@ -32,6 +32,7 @@ import * as SemanggiNativeAdapter from "./semanggi/NativeAdapter.ts";
 import * as SemanggiIntegration from "./semanggi/NativeIntegrationService.ts";
 import * as SemanggiCreateRecoveryWorker from "./semanggi/CreateRecoveryWorker.ts";
 import * as SemanggiIngestionWorker from "./semanggi/IngestionWorker.ts";
+import * as SemanggiCoreLifecycle from "./semanggi/core/CoreLifecycle.ts";
 import * as SemanggiCommandReceipts from "./orchestration-v2/CommandReceiptStore.ts";
 import { withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -762,9 +763,11 @@ const layerRuntimeDependenciesBase = layerRuntimeCoreDependencies.pipe(
 
 const layerRuntimeDependencies = Layer.merge(
   layerRuntimeDependenciesBase,
-  Layer.mergeAll(SemanggiCreateRecoveryWorker.layer, SemanggiIngestionWorker.layer).pipe(
-    Layer.provide(layerRuntimeDependenciesBase),
-  ),
+  Layer.mergeAll(
+    SemanggiCreateRecoveryWorker.layer,
+    SemanggiIngestionWorker.layer,
+    SemanggiCoreLifecycle.layer,
+  ).pipe(Layer.provide(layerRuntimeDependenciesBase)),
 );
 
 const layerCommandReadiness = HttpRouter.middleware(
