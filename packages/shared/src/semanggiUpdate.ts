@@ -21,6 +21,7 @@ export const SEMANGGI_IDENTITY = {
 const UPSTREAM_FEED_HOSTS = ["t3.codes", "github.com/pingdotgg"];
 
 export type ReleaseManifest = {
+  readonly stageSchemaVersion: 2;
   readonly semanggiVersion: string;
   readonly t3Tag: string;
   readonly t3Commit: string;
@@ -31,6 +32,7 @@ export type ReleaseManifest = {
   readonly target: { readonly os: string; readonly arch: string };
   readonly artifactSha256: string;
   readonly workerSha256: string;
+  readonly coreSha256: string;
   readonly signing: "signed" | "unsigned";
   readonly feedUrl: string;
 };
@@ -47,6 +49,8 @@ export const checkCompatibility = (
   },
   candidate: ReleaseManifest,
 ): Compatibility => {
+  if (candidate.stageSchemaVersion !== 2)
+    return { ok: false, reason: "unsupported_manifest_version" };
   let host = "";
   try {
     host = new URL(candidate.feedUrl).host;
@@ -77,9 +81,16 @@ const sha256 = (path: string) =>
   NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex");
 
 export const verifyBundle = (
-  input: { readonly artifactPath: string; readonly workerPath: string },
+  input: {
+    readonly artifactPath: string;
+    readonly workerPath: string;
+    readonly corePath: string;
+    readonly modelManifestPath: string;
+  },
   manifest: ReleaseManifest,
 ) => {
+  if (manifest.stageSchemaVersion !== 2)
+    return { ok: false as const, reason: "unsupported_manifest_version" };
   if (
     !NodeFS.existsSync(input.artifactPath) ||
     sha256(input.artifactPath) !== manifest.artifactSha256
@@ -88,6 +99,15 @@ export const verifyBundle = (
   }
   if (!NodeFS.existsSync(input.workerPath) || sha256(input.workerPath) !== manifest.workerSha256) {
     return { ok: false as const, reason: "worker_hash_mismatch" };
+  }
+  if (!NodeFS.existsSync(input.corePath) || sha256(input.corePath) !== manifest.coreSha256) {
+    return { ok: false as const, reason: "core_hash_mismatch" };
+  }
+  if (
+    !NodeFS.existsSync(input.modelManifestPath) ||
+    sha256(input.modelManifestPath) !== manifest.modelDigest
+  ) {
+    return { ok: false as const, reason: "model_hash_mismatch" };
   }
   return { ok: true as const };
 };
@@ -145,11 +165,28 @@ const writeMarker = (profileDir: string, marker: Marker) => {
 };
 
 export const readMarker = (profileDir: string): Marker | null => {
+  let raw: string;
   try {
-    return JSON.parse(NodeFS.readFileSync(markerPath(profileDir), "utf8")) as Marker;
-  } catch {
-    return null;
+    raw = NodeFS.readFileSync(markerPath(profileDir), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
+  const value: unknown = JSON.parse(raw);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("invalid update marker");
+  const marker = value as Record<string, unknown>;
+  if (
+    !["PREPARED", "BACKED_UP", "TRIALING", "COMMITTED", "ROLLED_BACK"].includes(
+      String(marker.state),
+    ) ||
+    [marker.backupDir, marker.fromVersion, marker.toVersion, marker.updatedAt].some(
+      (v) => typeof v !== "string" || v.length === 0,
+    )
+  ) {
+    throw new Error("invalid update marker");
+  }
+  return marker as Marker;
 };
 
 export class SimulatedCrash extends Error {}
@@ -250,7 +287,12 @@ export const recoverUpdate = async (
     readonly supportedDomainVersion: number;
   },
 ): Promise<RecoveryOutcome> => {
-  const marker = readMarker(input.profileDir);
+  let marker: Marker | null;
+  try {
+    marker = readMarker(input.profileDir);
+  } catch {
+    return { action: "needs_operator", reason: "invalid_update_marker" };
+  }
   if (!marker || marker.state === "ROLLED_BACK") return { action: "none" };
   if (marker.state === "COMMITTED") {
     await input.hooks.resumeWriters();
@@ -308,6 +350,14 @@ export const prepareDesktopInstall = (
     readonly now?: () => Date;
   },
 ): { readonly status: "skipped" | "prepared" | "failed"; readonly reason?: string } => {
+  let prior: Marker | null;
+  try {
+    prior = readMarker(paths.runtimeDir);
+  } catch {
+    return { status: "failed", reason: "invalid_update_marker" };
+  }
+  if (prior && prior.state !== "ROLLED_BACK" && prior.state !== "COMMITTED")
+    return { status: "failed", reason: "update_recovery_required" };
   const live = stores(paths);
   if (!NodeFS.existsSync(live.domainDbPath) || !NodeFS.existsSync(live.nativeDbPath))
     return { status: "skipped" };
@@ -387,7 +437,12 @@ export const beginDesktopBoot = (
     readonly now?: () => Date;
   },
 ): BootOutcome => {
-  const marker = readMarker(paths.runtimeDir);
+  let marker: Marker | null;
+  try {
+    marker = readMarker(paths.runtimeDir);
+  } catch {
+    return { action: "needs_operator", reason: "invalid_update_marker" };
+  }
   if (!marker || marker.state === "ROLLED_BACK" || marker.state === "COMMITTED")
     return { action: "none" };
   const at = (input.now ?? (() => new Date()))().toISOString();

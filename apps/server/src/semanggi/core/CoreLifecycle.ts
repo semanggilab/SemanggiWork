@@ -19,11 +19,37 @@ export const layer = Layer.effectDiscard(
       );
       return;
     }
+    const journalKeyFile = yield* Config.String("SEMANGGI_CORE_JOURNAL_KEY_FILE").pipe(
+      Config.option,
+    );
+    if (Option.isNone(journalKeyFile)) {
+      yield* Effect.logWarning("Semanggi core journal key is not configured; core stays off.");
+      return;
+    }
     const publicKeyHex = yield* Config.String("SEMANGGI_CORE_PUBLIC_KEY").pipe(Config.option);
     const signatureFile = yield* Config.String("SEMANGGI_CORE_SIGNATURE_FILE").pipe(Config.option);
+    const unsignedSetting = yield* Config.String("SEMANGGI_CORE_ALLOW_UNSIGNED_DEV").pipe(
+      Config.option,
+    );
+    const allowUnsignedDev = Option.isSome(unsignedSetting) && unsignedSetting.value === "true";
+    if (Option.isSome(publicKeyHex) !== Option.isSome(signatureFile)) {
+      yield* Effect.logWarning(
+        "Semanggi core signature configuration is incomplete; core stays off.",
+      );
+      return;
+    }
+    if (Option.isNone(publicKeyHex)) {
+      if (!allowUnsignedDev) {
+        yield* Effect.logWarning("Semanggi core signature is required; core stays off.");
+        return;
+      }
+      yield* Effect.logWarning("Semanggi core unsigned development mode is enabled.");
+    }
     const sidecar = new CoreSidecar({
       binary: binary.value,
       stateDir: stateDir.value,
+      journalKeyFile: journalKeyFile.value,
+      allowUnsignedDev,
       ...(Option.isSome(publicKeyHex) && Option.isSome(signatureFile)
         ? { signature: { publicKeyHex: publicKeyHex.value, signatureFile: signatureFile.value } }
         : {}),

@@ -12,10 +12,13 @@ export interface CoreSidecarConfig {
   readonly binary: string;
   /** Durable journal directory (idempotency ledger/jobs). Required: no silent in-memory mode. */
   readonly stateDir: string;
+  /** Path to an externally provisioned 0600 journal key; never the key itself. */
+  readonly journalKeyFile: string;
   readonly workerDir?: string;
   readonly trustKeyFile?: string;
   /** ed25519 integrity check of the binary before it is ever executed. Omit only in throwaway dev runs. */
   readonly signature?: { readonly publicKeyHex: string; readonly signatureFile: string };
+  readonly allowUnsignedDev?: boolean;
   readonly startTimeoutMs?: number;
   readonly maxRestarts?: number;
 }
@@ -83,6 +86,9 @@ export class CoreSidecar {
       }
       this.restarts += 1;
     }
+    if (!this.config.signature && !this.config.allowUnsignedDev) {
+      throw new Error("semanggi-core requires a verified signature");
+    }
     if (this.config.signature) {
       // fail closed before any process exists
       verifyCoreBinary(
@@ -92,7 +98,12 @@ export class CoreSidecar {
       );
     }
     this.cleanupRuntime();
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-core-"));
+    const tmp = NodeOS.tmpdir();
+    // Keep the pathname within macOS's shorter Unix-domain socket limit on all Unix hosts.
+    const socketLimit = 103;
+    const predictedSocket = NodePath.join(tmp, "semanggi-core-XXXXXX", "core.sock");
+    const socketBase = Buffer.byteLength(predictedSocket) <= socketLimit ? tmp : "/tmp";
+    const dir = NodeFS.mkdtempSync(NodePath.join(socketBase, "semanggi-core-"));
     NodeFS.chmodSync(dir, 0o700);
     this.runtimeDir = dir;
     const socket = NodePath.join(dir, "core.sock");
@@ -108,6 +119,8 @@ export class CoreSidecar {
       tokenFile,
       "--state-dir",
       this.config.stateDir,
+      "--journal-key-file",
+      this.config.journalKeyFile,
     ];
     if (this.config.workerDir && this.config.trustKeyFile) {
       args.push("--worker-dir", this.config.workerDir, "--trust-key", this.config.trustKeyFile);

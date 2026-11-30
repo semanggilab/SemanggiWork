@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-// Stages the Semanggi vector worker and its release manifest where the desktop build picks them up
-// (apps/desktop/prod-resources/semanggi -> <resources>/semanggi). Run after building the worker for the target.
+// Stages the Semanggi core, vector worker and unsigned development manifest for desktop packaging.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -20,6 +19,7 @@ const sha256 = (path: string) =>
 
 export type StageInput = {
   readonly workerPath: string;
+  readonly corePath: string;
   readonly modelManifestPath: string;
   readonly outDir: string;
   readonly semanggiVersion: string;
@@ -32,16 +32,39 @@ export type StageInput = {
 };
 
 export const stageSemanggiRelease = (input: StageInput): ReleaseManifest => {
+  if (input.signing === "signed") {
+    throw new Error(
+      "Signing is not verified by this staging tool; refusing to claim signed status.",
+    );
+  }
   if (!NodeFS.existsSync(input.workerPath))
     throw new Error(`Worker binary not found: ${input.workerPath}`);
-  NodeFS.rmSync(input.outDir, { recursive: true, force: true });
-  NodeFS.mkdirSync(input.outDir, { recursive: true });
-  const workerName = NodePath.basename(input.workerPath);
+  if (!NodeFS.existsSync(input.corePath))
+    throw new Error(`Core binary not found: ${input.corePath}`);
+  if (!NodeFS.existsSync(input.modelManifestPath))
+    throw new Error(`Model manifest not found: ${input.modelManifestPath}`);
+  if (input.artifactPath && !NodeFS.existsSync(input.artifactPath))
+    throw new Error(`Artifact not found: ${input.artifactPath}`);
+  if (NodeFS.existsSync(input.outDir))
+    throw new Error(`Stage destination already exists: ${input.outDir}`);
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- CLI staging defaults to its build host.
+  const coreName = (input.target?.os ?? NodeOS.platform()).startsWith("win")
+    ? "semanggi-core-headless.exe"
+    : "semanggi-core-headless";
+  const workerName = coreName.endsWith(".exe")
+    ? "semanggi-vector-worker.exe"
+    : "semanggi-vector-worker";
+  NodeFS.mkdirSync(NodePath.dirname(input.outDir), { recursive: true });
+  NodeFS.mkdirSync(input.outDir);
   const stagedWorker = NodePath.join(input.outDir, workerName);
+  const stagedCore = NodePath.join(input.outDir, coreName);
   NodeFS.copyFileSync(input.workerPath, stagedWorker);
   NodeFS.chmodSync(stagedWorker, 0o755);
+  NodeFS.copyFileSync(input.corePath, stagedCore);
+  NodeFS.chmodSync(stagedCore, 0o755);
   NodeFS.copyFileSync(input.modelManifestPath, NodePath.join(input.outDir, "model-manifest.json"));
   const manifest: ReleaseManifest = {
+    stageSchemaVersion: 2,
     semanggiVersion: input.semanggiVersion,
     t3Tag: input.t3Tag,
     t3Commit: input.t3Commit,
@@ -53,19 +76,26 @@ export const stageSemanggiRelease = (input: StageInput): ReleaseManifest => {
     target: input.target ?? { os: NodeOS.platform(), arch: NodeOS.arch() },
     artifactSha256: input.artifactPath ? sha256(input.artifactPath) : "",
     workerSha256: sha256(stagedWorker),
+    coreSha256: sha256(stagedCore),
     // Never claims more than was verified: signing is a release-environment step this script cannot perform.
-    signing: input.signing ?? "unsigned",
+    signing: "unsigned",
     feedUrl: `https://${SEMANGGI_IDENTITY.updateFeedHost}/feed`,
   };
-  NodeFS.writeFileSync(
-    NodePath.join(input.outDir, "semanggi-release.json"),
-    JSON.stringify(manifest, null, 2),
-  );
   const check = verifyBundle(
-    { artifactPath: input.artifactPath ?? stagedWorker, workerPath: stagedWorker },
+    {
+      artifactPath: input.artifactPath ?? stagedWorker,
+      workerPath: stagedWorker,
+      corePath: stagedCore,
+      modelManifestPath: NodePath.join(input.outDir, "model-manifest.json"),
+    },
     input.artifactPath ? manifest : { ...manifest, artifactSha256: manifest.workerSha256 },
   );
   if (!check.ok) throw new Error(`Staged bundle failed verification: ${check.reason}`);
+  NodeFS.writeFileSync(
+    NodePath.join(input.outDir, "semanggi-release.json"),
+    JSON.stringify(manifest, null, 2),
+    { flag: "wx" },
+  );
   return manifest;
 };
 
@@ -84,6 +114,7 @@ if (import.meta.main) {
       "worker",
       `native/semanggi-vector-worker/target/release/semanggi-vector-worker${exe}`,
     )!,
+    corePath: arg("core", `../semanggi-hub-core/target/release/semanggi-core-headless${exe}`)!,
     modelManifestPath: "native/semanggi-vector-worker/model-manifest.json",
     outDir: arg("out", SEMANGGI_RESOURCE_DIR)!,
     semanggiVersion: arg("version", "0.1.0")!,

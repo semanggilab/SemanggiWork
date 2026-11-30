@@ -26,6 +26,7 @@ import {
 const target = { os: "linux", arch: "x64" };
 const BUILD = { semanggi: "0.1.0", t3Tag: "v0.1.7", t3Commit: "7f0f4f1722" };
 const candidate: ReleaseManifest = {
+  stageSchemaVersion: 2,
   semanggiVersion: "0.2.0",
   t3Tag: "v0.1.8",
   t3Commit: "abc",
@@ -36,6 +37,7 @@ const candidate: ReleaseManifest = {
   target,
   artifactSha256: "",
   workerSha256: "",
+  coreSha256: "",
   signing: "unsigned",
   feedUrl: `https://${SEMANGGI_IDENTITY.updateFeedHost}/feed`,
 };
@@ -244,19 +246,41 @@ it("T3-SH-063: compatibility, upstream-feed refusal and bundle hashes", () => {
   const dir = tmp();
   const artifact = NodePath.join(dir, "app.bin");
   const worker = NodePath.join(dir, "worker.bin");
+  const core = NodePath.join(dir, "core.bin");
+  const model = NodePath.join(dir, "model.json");
   NodeFS.writeFileSync(artifact, "A");
   NodeFS.writeFileSync(worker, "W");
+  NodeFS.writeFileSync(core, "C");
+  NodeFS.writeFileSync(model, "M");
   const hash = (t: string) =>
     require("node:crypto").createHash("sha256").update(t).digest("hex") as string;
-  const manifest = { ...candidate, artifactSha256: hash("A"), workerSha256: hash("W") };
-  assert.deepEqual(verifyBundle({ artifactPath: artifact, workerPath: worker }, manifest), {
+  const manifest = {
+    ...candidate,
+    artifactSha256: hash("A"),
+    workerSha256: hash("W"),
+    coreSha256: hash("C"),
+    modelDigest: hash("M"),
+  };
+  const paths = {
+    artifactPath: artifact,
+    workerPath: worker,
+    corePath: core,
+    modelManifestPath: model,
+  };
+  assert.deepEqual(verifyBundle(paths, manifest), {
     ok: true,
   });
   NodeFS.writeFileSync(worker, "W2");
-  assert.deepEqual(verifyBundle({ artifactPath: artifact, workerPath: worker }, manifest), {
+  assert.deepEqual(verifyBundle(paths, manifest), {
     ok: false,
     reason: "worker_hash_mismatch",
   });
+  NodeFS.writeFileSync(worker, "W");
+  NodeFS.writeFileSync(core, "C2");
+  assert.deepEqual(verifyBundle(paths, manifest), { ok: false, reason: "core_hash_mismatch" });
+  NodeFS.writeFileSync(core, "C");
+  NodeFS.writeFileSync(model, "M2");
+  assert.deepEqual(verifyBundle(paths, manifest), { ok: false, reason: "model_hash_mismatch" });
   NodeFS.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -366,3 +390,66 @@ it.effect(
     }).pipe(Effect.ensuring(cleanup(dir)));
   },
 );
+
+it.effect("desktop recovery refuses corrupted or pending markers without changing stores", () => {
+  const dir = tmp();
+  return Effect.gen(function* () {
+    const s = yield* setup(dir);
+    const paths = {
+      runtimeDir: NodePath.join(dir, "runtime"),
+      stateDir: NodePath.dirname(s.domainDbPath),
+      backupRoot: NodePath.join(dir, "backups"),
+    };
+    NodeFS.mkdirSync(paths.runtimeDir, { recursive: true });
+    const markerPath = NodePath.join(paths.runtimeDir, "update-state.json");
+    const build = { semanggi: "0.1.7", t3Tag: "v0.1.7", t3Commit: "x" };
+    const before = s.counts();
+    for (const invalid of [
+      "{broken",
+      "null",
+      JSON.stringify({ state: "TRIALING" }),
+      JSON.stringify({
+        state: "unexpected",
+        backupDir: "x",
+        fromVersion: "x",
+        toVersion: "y",
+        updatedAt: "z",
+      }),
+    ]) {
+      NodeFS.writeFileSync(markerPath, invalid);
+      assert.deepEqual(
+        beginDesktopBoot(paths, { appVersion: "0.1.8", supportedDomainVersion: 26 }),
+        { action: "needs_operator", reason: "invalid_update_marker" },
+      );
+      const recovery = yield* Effect.promise(() =>
+        recoverUpdate({ ...s.base(), profileDir: paths.runtimeDir, supportedDomainVersion: 26 }),
+      );
+      assert.deepEqual(recovery, { action: "needs_operator", reason: "invalid_update_marker" });
+      assert.deepEqual(prepareDesktopInstall(paths, { build, toVersion: "0.1.8" }), {
+        status: "failed",
+        reason: "invalid_update_marker",
+      });
+      assert.equal(NodeFS.readFileSync(markerPath, "utf8"), invalid);
+      assert.deepEqual(s.counts(), before);
+      assert.deepEqual(s.events, []);
+    }
+    const pending = JSON.stringify({
+      state: "TRIALING",
+      backupDir: NodePath.join(dir, "missing-backup"),
+      fromVersion: "0.1.7",
+      toVersion: "0.1.8",
+      updatedAt: "2026-01-01",
+    });
+    NodeFS.writeFileSync(markerPath, pending);
+    assert.deepEqual(beginDesktopBoot(paths, { appVersion: "0.1.8", supportedDomainVersion: 26 }), {
+      action: "needs_operator",
+      reason: "backup_unverified:incomplete_backup",
+    });
+    assert.deepEqual(prepareDesktopInstall(paths, { build, toVersion: "0.1.9" }), {
+      status: "failed",
+      reason: "update_recovery_required",
+    });
+    assert.equal(NodeFS.readFileSync(markerPath, "utf8"), pending);
+    assert.deepEqual(s.counts(), before);
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});

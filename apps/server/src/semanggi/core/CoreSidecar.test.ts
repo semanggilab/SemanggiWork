@@ -12,6 +12,7 @@ import {
   CORE_PROTOCOL_VERSIONS,
 } from "./CoreContract.generated.ts";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import { CoreSidecar } from "./CoreSidecar.ts";
 
 const BIN =
@@ -32,14 +33,27 @@ const untilState = async (client: CoreClient, jobId: string, state: string): Pro
 
 describe.skipIf(!available)("semanggi-core sidecar adapter (real binary)", () => {
   const sidecars: CoreSidecar[] = [];
+  const tempDirs: string[] = [];
   const mk = (extra: Partial<ConstructorParameters<typeof CoreSidecar>[0]> = {}) => {
     const state = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-core-state-"));
-    const s = new CoreSidecar({ binary: BIN, stateDir: state, ...extra });
+    tempDirs.push(state);
+    const journalKeyFile = NodePath.join(state, "test-journal.key");
+    NodeFS.writeFileSync(journalKeyFile, NodeCrypto.randomBytes(32).toString("hex"), {
+      mode: 0o600,
+    });
+    const s = new CoreSidecar({
+      binary: BIN,
+      stateDir: state,
+      journalKeyFile,
+      allowUnsignedDev: true,
+      ...extra,
+    });
     sidecars.push(s);
     return { s, state };
   };
   afterEach(async () => {
     await Promise.all(sidecars.splice(0).map((s) => s.stop()));
+    for (const dir of tempDirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
   });
 
   it("handshakes and advertises exactly the generated contract capabilities", async () => {
@@ -49,6 +63,12 @@ describe.skipIf(!available)("semanggi-core sidecar adapter (real binary)", () =>
     expect(caps.capabilities).toEqual([...CORE_CAPABILITIES]);
     expect(CORE_PROTOCOL_VERSIONS).toContain(1);
     expect(s.status).toBe("running");
+  });
+
+  it("refuses an unsigned binary unless development mode is explicit", async () => {
+    const { s } = mk({ allowUnsignedDev: false });
+    await expect(s.ensure()).rejects.toThrow(/requires a verified signature/);
+    expect(s.runtimePath).toBeUndefined();
   });
 
   it("every generated method is known to the core (no drift)", async () => {
@@ -87,6 +107,54 @@ describe.skipIf(!available)("semanggi-core sidecar adapter (real binary)", () =>
     await expect(
       CoreClient.connect(NodePath.join(s.runtimePath!, "core.sock"), "wrong-token-wrong-token"),
     ).rejects.toMatchObject({ code: "unauthenticated" });
+  });
+
+  it("encrypts durable job payloads instead of writing the canary in plaintext", async () => {
+    const { s, state } = mk();
+    const client = await s.ensure();
+    const job = (await client.request("job.submit", {
+      idempotency_key: "encrypted-journal-test",
+      kind: "echo",
+      payload: { message: "SEMANGGI_PRIVATE_JOURNAL_CANARY_1946" },
+    })) as { job_id: string };
+    await untilState(client, job.job_id, "succeeded");
+    const journal = NodeFS.readFileSync(NodePath.join(state, "journal.ndjson"), "utf8");
+    expect(journal).not.toContain("SEMANGGI_PRIVATE_JOURNAL_CANARY_1946");
+    expect(
+      journal
+        .trim()
+        .split("\n")
+        .every((line) => typeof JSON.parse(line).enc === "string"),
+    ).toBe(true);
+  });
+
+  it("refuses to open an existing plaintext journal as encrypted state", async () => {
+    const { s, state } = mk();
+    NodeFS.writeFileSync(NodePath.join(state, "journal.ndjson"), '{"t":"job","key":"legacy"}\n');
+    await expect(s.ensure()).rejects.toThrow();
+    expect(s.status).toBe("failed");
+    expect(NodeFS.readFileSync(NodePath.join(state, "journal.ndjson"), "utf8")).toContain("legacy");
+  });
+
+  it("starts when TMPDIR is too long for a Unix socket", async () => {
+    const old = process.env.TMPDIR;
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-longtmp-"));
+    const longDir = NodePath.join(root, "x".repeat(100));
+    NodeFS.mkdirSync(longDir);
+    try {
+      process.env.TMPDIR = longDir;
+      const { s } = mk();
+      const client = await s.ensure();
+      expect(await client.request("capabilities")).toHaveProperty("capabilities");
+      expect(Buffer.byteLength(NodePath.join(s.runtimePath!, "core.sock"))).toBeLessThan(104);
+      expect(NodeFS.statSync(s.runtimePath!).mode & 0o777).toBe(0o700);
+      expect(NodeFS.statSync(NodePath.join(s.runtimePath!, "token")).mode & 0o777).toBe(0o600);
+      await s.stop();
+    } finally {
+      if (old === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = old;
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("idempotent submit survives a crash and restart; in-flight job becomes unknown, never re-run", async () => {
@@ -145,18 +213,37 @@ describe.skipIf(!available)("semanggi-core sidecar adapter (real binary)", () =>
   });
 
   it("does not leak ambient secrets to the core process", async () => {
+    const previous = process.env.SEMANGGI_TEST_AMBIENT;
     process.env.SEMANGGI_TEST_AMBIENT = "leak-me";
-    const { s } = mk();
-    await s.ensure();
-    const pid = (s as unknown as { child: { pid: number } }).child.pid;
-    expect(NodeFS.readFileSync(`/proc/${pid}/environ`, "utf8")).not.toContain("leak-me");
-    delete process.env.SEMANGGI_TEST_AMBIENT;
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-env-"));
+    const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+    const wrapper = NodePath.join(dir, "wrapper");
+    const capture = NodePath.join(dir, "environment");
+    NodeFS.writeFileSync(
+      wrapper,
+      `#!/bin/sh\n/usr/bin/env > ${quote(capture)}\nexec ${quote(BIN)} "$@"\n`,
+      { mode: 0o700 },
+    );
+    try {
+      expect(NodeChildProcess.execFileSync("/usr/bin/env", { encoding: "utf8" })).toContain(
+        "SEMANGGI_TEST_AMBIENT=leak-me",
+      );
+      const { s } = mk({ binary: wrapper });
+      await s.ensure();
+      expect(NodeFS.readFileSync(capture, "utf8")).not.toContain("SEMANGGI_TEST_AMBIENT=");
+      await s.stop();
+    } finally {
+      if (previous === undefined) delete process.env.SEMANGGI_TEST_AMBIENT;
+      else process.env.SEMANGGI_TEST_AMBIENT = previous;
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   describe("signed binary", () => {
     const SIGN = NodePath.join(NodePath.dirname(BIN), "semanggi-sign");
     const prep = () => {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-sig-"));
+      tempDirs.push(dir);
       const run = (...a: string[]) => NodeChildProcess.execFileSync(SIGN, a);
       run("keygen", `${dir}/priv`, `${dir}/pub`);
       NodeFS.copyFileSync(BIN, `${dir}/core`);
@@ -171,6 +258,7 @@ describe.skipIf(!available)("semanggi-core sidecar adapter (real binary)", () =>
         const { dir, pub, sig } = prep();
         const ok = mk({
           binary: `${dir}/core`,
+          allowUnsignedDev: false,
           signature: { publicKeyHex: pub, signatureFile: sig },
         }).s;
         await ok.ensure();

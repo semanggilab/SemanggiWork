@@ -6,12 +6,26 @@ const os = require("node:os");
 
 // afterPack runs before signing and installer creation, against the final ASAR layout.
 module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => {
+  const targetArch = ["ia32", "x64", "armv7l", "arm64", "universal"][arch];
+  const product = packager.appInfo.productFilename;
+  const resources =
+    electronPlatformName === "darwin"
+      ? path.join(appOutDir, `${product}.app`, "Contents", "Resources")
+      : path.join(appOutDir, "resources");
+  const platform = { darwin: "mac", win32: "win", linux: "linux" }[electronPlatformName];
+  if (!platform) throw new Error(`Unsupported packaging platform: ${electronPlatformName}`);
+  const { verifyPackagedSemanggiResources } = await import("./lib/semanggi-staged-resources.ts");
+  verifyPackagedSemanggiResources(
+    path.join(__dirname, "../apps/desktop/prod-resources/semanggi"),
+    resources,
+    platform,
+    targetArch,
+  );
   // Linux packaging and relocated AppImage cache reuse still need native validation.
   if (electronPlatformName !== "darwin" && electronPlatformName !== "win32") {
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
-  const targetArch = ["ia32", "x64", "armv7l", "arm64", "universal"][arch];
   const runsWithRosetta =
     electronPlatformName === "darwin" &&
     process.platform === "darwin" &&
@@ -26,11 +40,6 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     );
     return;
   }
-  const product = packager.appInfo.productFilename;
-  const resources =
-    electronPlatformName === "darwin"
-      ? path.join(appOutDir, `${product}.app`, "Contents", "Resources")
-      : path.join(appOutDir, "resources");
   const executable =
     electronPlatformName === "darwin"
       ? path.join(appOutDir, `${product}.app`, "Contents", "MacOS", product)

@@ -70,6 +70,15 @@ export class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedErr
   }
 }
 
+export class SemanggiRecoveryRequiredError extends Schema.TaggedError<SemanggiRecoveryRequiredError>()(
+  "SemanggiRecoveryRequiredError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `Semanggi update recovery requires operator intervention: ${this.reason}. Preserve the existing data and backup before recovery.`;
+  }
+}
+
 const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
   DesktopObservability.makeComponentLogger("desktop-bootstrap");
 
@@ -199,6 +208,9 @@ const bootstrap = Effect.gen(function* () {
   const bootOutcome = yield* SemanggiUpdateGuard.beginBoot(environment);
   if (bootOutcome.action !== "none") {
     yield* logBootstrapInfo("semanggi update guard", { ...bootOutcome });
+  }
+  if (bootOutcome.action === "needs_operator") {
+    return yield* new SemanggiRecoveryRequiredError({ reason: bootOutcome.reason });
   }
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const primaryBackend = yield* pool.primary;

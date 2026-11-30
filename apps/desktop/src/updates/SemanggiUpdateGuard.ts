@@ -18,7 +18,6 @@ const pathsOf = (environment: Environment): DesktopUpdatePaths => ({
 });
 
 /** Backs up both Semanggi stores before the installer runs; `failed` must stop the install. */
-// A guard fault must never block startup; prepare reports it so the install can stop.
 export const prepareInstall = (environment: Environment, toVersion: string) =>
   Effect.sync(() => {
     try {
@@ -47,7 +46,7 @@ export const beginBoot = (environment: Environment) =>
         supportedDomainVersion: CURRENT_DOMAIN_SCHEMA_VERSION,
       });
     } catch {
-      return { action: "none" as const };
+      return { action: "needs_operator" as const, reason: "update_recovery_failed" };
     }
   });
 
