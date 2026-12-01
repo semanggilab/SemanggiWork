@@ -9,6 +9,7 @@ import {
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
 } from "@t3tools/contracts";
+import { semanggiEdition, type SemanggiEdition } from "@t3tools/shared/semanggiEdition";
 import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -459,7 +460,9 @@ const requiresBackendRelaunch = (previous: RuntimeState, next: RuntimeState): bo
   previous.localHttpUrl !== next.localHttpUrl;
 
 /** @public */
-export const make = Effect.gen(function* () {
+export const makeForEdition = Effect.fn("DesktopServerExposure.make")(function* (
+  edition: SemanggiEdition,
+) {
   const config = yield* DesktopConfig.DesktopConfig;
   const networkInterfaces = yield* DesktopNetworkInterfaces.DesktopNetworkInterfaces;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -483,13 +486,15 @@ export const make = Effect.gen(function* () {
 
   const readNetworkInterfaces = networkInterfaces.read;
 
-  // The server refuses to bind wider than the policy's clients allow, so network access or Serve
-  // saved before the policy would keep the backend from starting. The backend runs without them;
-  // the saved choice stays for when the policy allows it.
-  const remoteAllowed = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
-    Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
-    Effect.orElseSucceed(() => false),
-  );
+  // The server refuses to bind wider than the edition or the policy's clients allow, so network
+  // access or Serve saved before either would keep the backend from starting. The backend runs
+  // without them; the saved choice stays for when both allow it.
+  const remoteAllowed =
+    edition.remoteEnvironments &&
+    (yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+      Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
+      Effect.orElseSucceed(() => false),
+    ));
   const withinPolicy = (settings: DesktopAppSettings.DesktopSettings) =>
     remoteAllowed
       ? settings
@@ -641,4 +646,9 @@ export const make = Effect.gen(function* () {
   });
 });
 
+const make = makeForEdition(semanggiEdition);
+
 export const layer = Layer.effect(DesktopServerExposure, make);
+
+export const layerForEdition = (edition: SemanggiEdition) =>
+  Layer.effect(DesktopServerExposure, makeForEdition(edition));

@@ -83,7 +83,21 @@ export interface SettingsSearchAvailability {
   readonly hasThreadAutoSettlement: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
+  /** False in the Semanggi v1.0 build, which hides every way for other devices to reach this one. */
+  readonly remoteEnvironments?: boolean;
 }
+
+/** Settings that only exist for other devices and environments reaching this one. */
+const REMOTE_ENVIRONMENT_SETTING_IDS: ReadonlySet<string> = new Set([
+  "guest-links",
+  "linked-environments-beta",
+  "network-access",
+  "tailscale-https",
+  "linked-environments",
+  "remote-environments",
+  "load-balancing",
+  "pull-request-routing",
+]);
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": "Diagnostics",
@@ -1338,7 +1352,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
-      (!item.peerLinksOnly || availability.hasPeerLinkHost === true),
+      (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
+      (availability.remoteEnvironments !== false || !REMOTE_ENVIRONMENT_SETTING_IDS.has(item.id)),
   );
 }
 

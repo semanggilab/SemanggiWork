@@ -1712,6 +1712,9 @@ export default function ChatView(props: ChatViewProps) {
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
   const isGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true;
+  // Pull request controls wait for a confirmed repository instead of assuming one while loading.
+  const workingDirectoryIsGitRepo =
+    (liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd)) === true;
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
@@ -3769,7 +3772,7 @@ export default function ChatView(props: ChatViewProps) {
                                   : {})}
                                 envLocked={envLocked}
                                 onComposerFocusRequest={scheduleComposerFocusStable}
-                                {...(canCheckoutPullRequestIntoThread
+                                {...(canCheckoutPullRequestIntoThread && workingDirectoryIsGitRepo
                                   ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                   : {})}
                                 {...(canChangeEnvironment
@@ -3891,7 +3894,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   startFromOrigin={startFromOrigin}
                   onStartFromOriginChange={onStartFromOriginChange}
-                  {...(canCheckoutPullRequestIntoThread
+                  {...(canCheckoutPullRequestIntoThread && workingDirectoryIsGitRepo
                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                     : {})}
                   onComposerFocusRequest={scheduleComposerFocusStable}
@@ -3994,6 +3997,7 @@ export default function ChatView(props: ChatViewProps) {
           filesAvailable={activeProject !== null}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={pullRequestsSurfaceAvailable}
+          workingDirectoryIsGitRepo={workingDirectoryIsGitRepo}
           deviceAvailable={activeThreadRef !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}

@@ -169,6 +169,17 @@ describe("searchSettings", () => {
         targetId: "linked-environments",
       }),
     );
+    // The Semanggi v1.0 build hides remote-environment settings even when a host is linked.
+    expect(
+      searchSettings(
+        "linked environments",
+        filterAvailableSettingsSearchItems({
+          ...availability,
+          hasPeerLinkHost: true,
+          remoteEnvironments: false,
+        }),
+      ).map((item) => item.id),
+    ).not.toContain("linked-environments");
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

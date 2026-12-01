@@ -16,6 +16,7 @@ import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
+import { semanggiEdition } from "@t3tools/shared/semanggiEdition";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -79,11 +80,13 @@ function resolveDesktopClerkFrontendApiHostname(
   }
 }
 
-export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHostname(
-  typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
-    ? undefined
-    : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
-);
+export const desktopClerkFrontendApiHostname = semanggiEdition.t3Connect
+  ? resolveDesktopClerkFrontendApiHostname(
+      typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
+        ? undefined
+        : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
+    )
+  : undefined;
 
 function createDesktopClerkBridge(stateDir: string, isDevelopment: boolean, userDataPath: string) {
   return createClerkBridge({

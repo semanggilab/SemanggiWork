@@ -29,6 +29,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as SemanggiUpdateGuard from "./SemanggiUpdateGuard.ts";
+import { isSemanggiAppUpdateConfig } from "@t3tools/shared/semanggiEdition";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
@@ -287,8 +288,11 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
     }
   }
 
+  // A Semanggi build only follows its own generic feed; an upstream GitHub feed counts as none.
   return decodeAppUpdateYmlConfig(entries).pipe(
-    Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
+    Effect.map((config) =>
+      isSemanggiAppUpdateConfig(config) ? Option.some(config) : Option.none(),
+    ),
     Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),
   );
 }
@@ -1144,7 +1148,7 @@ export const make = Effect.gen(function* () {
           url: `http://localhost:${config.mockUpdateServerPort}`,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
       } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
+        // The administrator's mirror replaces the Semanggi feed baked into app-update.yml.
         yield* electronUpdater.setFeedURL({
           provider: "generic",
           url: policy.feedUrl,

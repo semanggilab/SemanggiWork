@@ -33,6 +33,11 @@ vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
       link.mode = mode;
     }),
 }));
+// Exercises the upstream T3 Connect flow; the Semanggi v1.0 edition refuses it (managedLimits.test).
+vi.mock("@t3tools/shared/semanggiEdition", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/shared/semanggiEdition")>()),
+  semanggiEdition: { remoteEnvironments: true, t3Connect: true },
+}));
 vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/publicConfig.ts")>()),
   hasCloudPublicConfig: true,

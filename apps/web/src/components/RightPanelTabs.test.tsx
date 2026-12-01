@@ -5,6 +5,7 @@ import {
   resolvePullRequestTabLink,
   surfaceShortcutActionForKey,
   surfaceShortcutTargetsTypingContext,
+  visibleSurfaceActions,
 } from "./RightPanelTabs";
 
 function shortcutEvent(
@@ -165,5 +166,17 @@ describe("pull request tab snapshots", () => {
         link,
       ),
     ).toBe(newer);
+  });
+});
+
+describe("visibleSurfaceActions", () => {
+  it("hides pull request surfaces unless the working directory is a git repository", () => {
+    const actions = [
+      { label: "Diff" },
+      { label: "Pull request" },
+      { label: "Linked pull requests" },
+    ] as const;
+    expect(visibleSurfaceActions(actions, false).map((action) => action.label)).toEqual(["Diff"]);
+    expect(visibleSurfaceActions(actions, true)).toEqual(actions);
   });
 });

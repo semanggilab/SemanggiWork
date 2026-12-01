@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { semanggiEdition, type SemanggiEdition } from "@t3tools/shared/semanggiEdition";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -91,6 +92,8 @@ function layerEnvironmentFor(baseDir: string, env: Record<string, string | undef
   );
 }
 
+const ALL_FEATURES_EDITION: SemanggiEdition = { remoteEnvironments: true, t3Connect: true };
+
 function layer(input: {
   readonly baseDir: string;
   readonly networkInterfaces?: DesktopNetworkInterfaces.NetworkInterfaces;
@@ -98,6 +101,7 @@ function layer(input: {
   readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
   readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
   readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
+  readonly edition?: SemanggiEdition;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
   const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
@@ -105,7 +109,8 @@ function layer(input: {
     read: Effect.succeed(input.networkInterfaces ?? emptyNetworkInterfaces),
   });
 
-  return DesktopServerExposure.layer.pipe(
+  // Upstream behavior by default; the Semanggi v1.0 edition has its own case.
+  return DesktopServerExposure.layerForEdition(input.edition ?? ALL_FEATURES_EDITION).pipe(
     Layer.provideMerge(input.desktopSettingsLayer ?? DesktopAppSettings.layer),
     Layer.provideMerge(input.managedPolicyLayer ?? DesktopManagedPolicy.layerTest()),
     Layer.provideMerge(NodeFileSystem.layer),
@@ -132,6 +137,7 @@ const withHarness = <A, E, R>(
   spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
   desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>,
   managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>,
+  edition?: SemanggiEdition,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -147,10 +153,34 @@ const withHarness = <A, E, R>(
           ...(spawnerLayer ? { spawnerLayer } : {}),
           ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
           ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
+          ...(edition ? { edition } : {}),
         }),
       ),
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
+
+// Saved network access or Serve never widens the backend, and the saved choice survives.
+const staysLocalOnly = Effect.gen(function* () {
+  const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+  const settings = yield* DesktopAppSettings.DesktopAppSettings;
+  yield* settings.setServerExposureMode("network-accessible");
+  yield* settings.setTailscaleServe({ enabled: true, port: Option.none() });
+
+  const state = yield* serverExposure.configureFromSettings({ port: 4173 });
+  assert.equal(state.mode, "local-only");
+  const backendConfig = yield* serverExposure.backendConfig;
+  assert.equal(backendConfig.bindHost, "127.0.0.1");
+  assert.isFalse(backendConfig.tailscaleServeEnabled);
+  // Choosing them again while it is refused does not widen the backend either.
+  yield* serverExposure.setMode("network-accessible");
+  yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+  assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
+  assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
+  // The saved choice returns once it is allowed.
+  const saved = yield* settings.get;
+  assert.equal(saved.serverExposureMode, "network-accessible");
+  assert.isTrue(saved.tailscaleServeEnabled);
+});
 
 describe("DesktopServerExposure", () => {
   it.effect("uses cached Tailscale identity to exclude another VPN's pairing address", () => {
@@ -205,27 +235,7 @@ describe("DesktopServerExposure", () => {
   it.effect("starts local-only, Serve off, when a managed policy keeps clients local", () =>
     withHarness(
       lanNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* settings.setServerExposureMode("network-accessible");
-        yield* settings.setTailscaleServe({ enabled: true, port: Option.none() });
-
-        const state = yield* serverExposure.configureFromSettings({ port: 4173 });
-        assert.equal(state.mode, "local-only");
-        const backendConfig = yield* serverExposure.backendConfig;
-        assert.equal(backendConfig.bindHost, "127.0.0.1");
-        assert.isFalse(backendConfig.tailscaleServeEnabled);
-        // Choosing them again while the policy applies does not widen the backend either.
-        yield* serverExposure.setMode("network-accessible");
-        yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
-        assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
-        assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
-        // The saved choice returns once the policy allows it.
-        const saved = yield* settings.get;
-        assert.equal(saved.serverExposureMode, "network-accessible");
-        assert.isTrue(saved.tailscaleServeEnabled);
-      }),
+      staysLocalOnly,
       {},
       undefined,
       undefined,
@@ -234,6 +244,18 @@ describe("DesktopServerExposure", () => {
         organization: "Example Corp",
         limits: { clients: ["desktop"] },
       }),
+    ),
+  );
+
+  it.effect("starts local-only, Serve off, in the Semanggi v1.0 edition without a policy", () =>
+    withHarness(
+      lanNetworkInterfaces,
+      staysLocalOnly,
+      {},
+      undefined,
+      undefined,
+      undefined,
+      semanggiEdition,
     ),
   );
 

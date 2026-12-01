@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { hasCloudPublicConfig } from "./publicConfig.ts";
 
+const UPSTREAM_EDITION = { remoteEnvironments: true, t3Connect: true };
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -13,7 +15,7 @@ describe("hasCloudPublicConfig", () => {
     vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t3-relay");
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "http://relay.example.test");
 
-    expect(hasCloudPublicConfig()).toBe(false);
+    expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(false);
   });
 
   describe("browser origins", () => {
@@ -28,7 +30,7 @@ describe("hasCloudPublicConfig", () => {
       (origin) => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
-        expect(hasCloudPublicConfig()).toBe(true);
+        expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(true);
       },
     );
 
@@ -37,7 +39,7 @@ describe("hasCloudPublicConfig", () => {
       (origin) => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
-        expect(hasCloudPublicConfig()).toBe(false);
+        expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(false);
       },
     );
 
@@ -46,7 +48,7 @@ describe("hasCloudPublicConfig", () => {
       (origin) => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
-        expect(hasCloudPublicConfig()).toBe(false);
+        expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(false);
       },
     );
 
@@ -55,7 +57,7 @@ describe("hasCloudPublicConfig", () => {
       (origin) => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
-        expect(hasCloudPublicConfig()).toBe(false);
+        expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(false);
       },
     );
 
@@ -66,13 +68,15 @@ describe("hasCloudPublicConfig", () => {
       vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", `pk_live_${btoa("tenant.clerk.accounts.dev$")}`);
       vi.stubGlobal("window", { location: new URL(origin) });
 
-      expect(hasCloudPublicConfig()).toBe(expected);
+      expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(expected);
     });
 
     it("keeps production keys available in the Electron auth shell", () => {
       vi.stubGlobal("window", { location: new URL("file:///app/index.html"), desktopBridge: {} });
 
-      expect(hasCloudPublicConfig()).toBe(true);
+      expect(hasCloudPublicConfig(UPSTREAM_EDITION)).toBe(true);
+      // The Semanggi v1.0 build keeps T3 Connect off even with every key present.
+      expect(hasCloudPublicConfig()).toBe(false);
     });
   });
 });

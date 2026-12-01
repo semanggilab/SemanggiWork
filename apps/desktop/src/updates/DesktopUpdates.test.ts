@@ -1014,6 +1014,34 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("follows only a Semanggi feed baked into app-update.yml", () => {
+    const status = (appUpdateYml: string) => {
+      const harness = makeHarness({
+        appUpdateYml,
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          return (yield* updates.getState).status;
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    };
+    return Effect.gen(function* () {
+      assert.equal(
+        yield* status("provider: generic\nurl: https://updates.semanggi.example/desktop\n"),
+        "idle",
+      );
+      // The upstream T3 feed is never followed, so the build reports no feed instead.
+      assert.equal(yield* status("provider: github\nowner: pingdotgg\nrepo: t3code\n"), "disabled");
+      assert.equal(
+        yield* status("provider: generic\nurl: https://t3.codes/releases\n"),
+        "disabled",
+      );
+    });
+  });
+
   it.effect("refuses the nightly channel without nightly", () => {
     const harness = makeHarness({ policy: managed({ allowNightly: false }) });
 

@@ -25,6 +25,8 @@ import {
   readManagedPolicyFile,
 } from "@t3tools/shared/managedPolicyFile";
 
+import { semanggiEdition, type SemanggiEdition } from "@t3tools/shared/semanggiEdition";
+
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
@@ -40,6 +42,8 @@ export class ManagedPolicy extends Context.Service<
     readonly providers: ManagedProviders.ManagedProviders;
     /** What clients are told; absent when no policy applies. */
     readonly summary: ManagedPolicySummary | undefined;
+    /** Build-wide limits that outrank the policy file; absent in tests. */
+    readonly edition?: SemanggiEdition | undefined;
   }
 >()("t3/policy/ManagedPolicy") {}
 
@@ -202,7 +206,7 @@ const make = Effect.gen(function* () {
       lockedSettings: policy.summary.lockedSettings,
     });
   }
-  return policy;
+  return ManagedPolicy.of({ ...policy, edition: semanggiEdition });
 });
 
 // A single-executable server resolves packages on disk only through `require`.

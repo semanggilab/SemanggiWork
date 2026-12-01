@@ -19,6 +19,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { resolveSemanggiUpdateFeedUrl } from "@t3tools/shared/semanggiEdition";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -2680,28 +2681,31 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
-export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* (
+export class InvalidSemanggiUpdateFeedError extends Schema.TaggedError<InvalidSemanggiUpdateFeedError>()(
+  "InvalidSemanggiUpdateFeedError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `SEMANGGI_UPDATE_FEED_URL is not a usable Semanggi update feed (${this.reason}).`;
+  }
+}
+
+/**
+ * The Semanggi update feed: electron-updater's generic provider at a Semanggi-owned base URL.
+ * Unset means no feed, so the app reports updates as unavailable instead of following T3's releases.
+ */
+export const resolveSemanggiPublishConfig = Effect.fn("resolveSemanggiPublishConfig")(function* (
   updateChannel: "latest" | "nightly",
 ) {
-  const env = yield* Config.all({
-    updateRepository: Config.String("T3CODE_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
-    githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
-  });
-  const rawRepo = (
-    Option.getOrUndefined(env.updateRepository)?.trim() ||
-    Option.getOrUndefined(env.githubRepository)?.trim() ||
-    ""
-  ).trim();
-  if (!rawRepo) return undefined;
-
-  const [owner, repo, ...rest] = rawRepo.split("/");
-  if (!owner || !repo || rest.length > 0) return undefined;
-
+  const raw = yield* Config.String("SEMANGGI_UPDATE_FEED_URL").pipe(Config.option);
+  const feed = resolveSemanggiUpdateFeedUrl(Option.getOrUndefined(raw));
+  if (!feed.ok) {
+    if (feed.reason === "missing") return undefined;
+    return yield* new InvalidSemanggiUpdateFeedError({ reason: feed.reason });
+  }
   return {
-    provider: "github",
-    owner,
-    repo,
-    releaseType: updateChannel === "nightly" ? "prerelease" : "release",
+    provider: "generic",
+    url: feed.url,
     ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
   };
 });
@@ -2802,10 +2806,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
-  // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
+  // Missing publish config infers a GitHub feed from tokens, which would be T3's; null keeps the build feedless.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
+    const publishConfig = yield* resolveSemanggiPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {

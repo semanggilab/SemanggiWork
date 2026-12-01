@@ -150,6 +150,8 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  /** False hides the pull request surfaces; absent where the working directory is not known. */
+  workingDirectoryIsGitRepo?: boolean;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -281,6 +283,21 @@ export function surfaceShortcutTargetsTypingContext(
   );
 }
 
+const PULL_REQUEST_SURFACE_LABELS: ReadonlySet<string> = new Set([
+  "Pull request",
+  "Linked pull requests",
+]);
+
+/** Pull request surfaces only appear for a working directory known to be a git repository. */
+export function visibleSurfaceActions<const Action extends { label: string }>(
+  actions: readonly Action[],
+  workingDirectoryIsGitRepo: boolean,
+): Action[] {
+  return actions.filter(
+    (action) => workingDirectoryIsGitRepo || !PULL_REQUEST_SURFACE_LABELS.has(action.label),
+  );
+}
+
 function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement }) {
   return (
     <Tooltip>
@@ -333,10 +350,11 @@ function RightPanelEmptyState(props: {
   deviceAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  workingDirectoryIsGitRepo: boolean;
 }) {
   const [highlight, setHighlight] = useState(-1);
 
-  const actions = [
+  const allActions = [
     {
       label: "Browser",
       icon: Globe2,
@@ -408,6 +426,7 @@ function RightPanelEmptyState(props: {
         ]
       : []),
   ] as const;
+  const actions = visibleSurfaceActions(allActions, props.workingDirectoryIsGitRepo);
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -1090,7 +1109,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
+  const allAddSurfaceActions = [
     {
       label: "Browser",
       icon: Globe2,
@@ -1160,6 +1179,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+  const addSurfaceActions = visibleSurfaceActions(
+    allAddSurfaceActions,
+    props.workingDirectoryIsGitRepo !== false,
+  );
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
@@ -1543,6 +1566,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             deviceAvailable={props.deviceAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            workingDirectoryIsGitRepo={props.workingDirectoryIsGitRepo !== false}
           />
         ) : (
           props.children

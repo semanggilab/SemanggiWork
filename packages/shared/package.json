@@ -530,6 +530,10 @@
     "./semanggiUpdate": {
       "types": "./src/semanggiUpdate.ts",
       "import": "./src/semanggiUpdate.ts"
+    },
+    "./semanggiEdition": {
+      "types": "./src/semanggiEdition.ts",
+      "import": "./src/semanggiEdition.ts"
     }
   },
   "scripts": {

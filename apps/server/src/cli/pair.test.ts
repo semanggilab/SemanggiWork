@@ -22,6 +22,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command, CliError } from "effect/cli";
+import { vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
 import {
@@ -37,6 +38,12 @@ import {
 import { DevServerNotProxiableError, resolveTailscaleLocalTarget } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
+
+// Exercises upstream pairing; the Semanggi v1.0 edition refuses remote clients (managedLimits.test).
+vi.mock("@t3tools/shared/semanggiEdition", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/shared/semanggiEdition")>()),
+  semanggiEdition: { remoteEnvironments: true, t3Connect: true },
+}));
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);

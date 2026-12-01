@@ -20,6 +20,12 @@ import * as BootService from "../cloud/bootService.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, upCommand } from "./up.ts";
 
+// Exercises upstream LAN access; the Semanggi v1.0 edition refuses remote clients (managedLimits.test).
+vi.mock("@t3tools/shared/semanggiEdition", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/shared/semanggiEdition")>()),
+  semanggiEdition: { remoteEnvironments: true, t3Connect: true },
+}));
+
 const none = Option.none<boolean>();
 
 it.each([

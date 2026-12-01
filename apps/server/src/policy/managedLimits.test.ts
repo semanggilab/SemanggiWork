@@ -9,6 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
+import { semanggiEdition } from "@t3tools/shared/semanggiEdition";
 
 import * as EnvironmentAuthPolicy from "../auth/EnvironmentAuthPolicy.ts";
 import * as ManagedLimits from "./managedLimits.ts";
@@ -34,6 +35,15 @@ it.effect("refuses to listen on a non-loopback host when remote clients are not 
     assert.equal(
       error.message,
       "Example Corp's policy does not allow remote clients, so the server cannot listen on 0.0.0.0.",
+    );
+    // The Semanggi v1.0 edition refuses even without a policy file, and names itself.
+    const editionError = yield* ManagedLimits.checkServerReachability(
+      { document: undefined, edition: semanggiEdition },
+      { authPolicy: "remote-reachable", host: "0.0.0.0", tailscaleServeEnabled: false },
+    ).pipe(Effect.flip);
+    assert.equal(
+      editionError.message,
+      "Semanggi Hub v1.0's policy does not allow remote clients, so the server cannot listen on 0.0.0.0.",
     );
   }),
 );
@@ -127,6 +137,8 @@ it.effect("tells clients Connect is off when the policy leaves out remote client
     });
     assert.isTrue(ManagedLimits.allowsConnect(policy({ clients: ["remote"] })));
     assert.isFalse(ManagedLimits.allowsConnect(policy({ connect: false })));
+    assert.isFalse(ManagedLimits.allowsConnect({ document: undefined, edition: semanggiEdition }));
+    assert.isTrue(ManagedLimits.allowsConnect({ document: undefined }));
   }),
 );
 

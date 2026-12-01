@@ -29,6 +29,7 @@ import {
   parseWslRuntimeArchiveMembers,
   readWorkspaceConfig,
   createBuildConfig,
+  resolveSemanggiPublishConfig,
   DESKTOP_FILE_EXCLUSIONS,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
@@ -496,6 +497,36 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("publishes only to the Semanggi feed, never an upstream one", () =>
+    Effect.gen(function* () {
+      const resolve = (env: Record<string, string>) =>
+        resolveSemanggiPublishConfig("latest").pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        );
+      assert.isUndefined(yield* resolve({ GITHUB_REPOSITORY: "pingdotgg/t3code" }));
+      const upstream = yield* Effect.flip(
+        resolve({ SEMANGGI_UPDATE_FEED_URL: "https://github.com/pingdotgg/t3code/releases" }),
+      );
+      assert.equal(upstream._tag, "InvalidSemanggiUpdateFeedError");
+      assert.deepStrictEqual(
+        yield* resolveSemanggiPublishConfig("nightly").pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { SEMANGGI_UPDATE_FEED_URL: "https://updates.semanggi.example/desktop" },
+              }),
+            ),
+          ),
+        ),
+        {
+          provider: "generic",
+          url: "https://updates.semanggi.example/desktop",
+          channel: "nightly",
+        },
+      );
+    }),
+  );
+
   it.effect("omits update feeds for pull request preview builds", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
@@ -530,17 +561,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
       assert.deepStrictEqual(release.publish, [
-        {
-          provider: "github",
-          owner: "pingdotgg",
-          repo: "t3code",
-          releaseType: "release",
-        },
+        { provider: "generic", url: "https://updates.semanggi.example/desktop" },
       ]);
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ConfigProvider.fromEnv({
+            env: {
+              // A GitHub repository in the environment must never become the feed.
+              GITHUB_REPOSITORY: "pingdotgg/t3code",
+              SEMANGGI_UPDATE_FEED_URL: "https://updates.semanggi.example/desktop/",
+            },
+          }),
         ),
       ),
     ),

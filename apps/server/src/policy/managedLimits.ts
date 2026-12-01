@@ -23,10 +23,15 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as NetService from "@t3tools/shared/Net";
+import { SEMANGGI_EDITION_LABEL, type SemanggiEdition } from "@t3tools/shared/semanggiEdition";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
 
-type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
+type PolicyDocument = {
+  readonly document: ManagedPolicyDocument | undefined;
+  /** Absent in tests and upstream builds; the Semanggi server always sets it. */
+  readonly edition?: SemanggiEdition | undefined;
+};
 
 export class ManagedPolicyRefusedError extends Schema.TaggedError<ManagedPolicyRefusedError>()(
   "ManagedPolicyRefusedError",
@@ -60,6 +65,8 @@ const AUTH_POLICY_ACTION: Record<ServerAuthPolicy, string> = {
 
 /** Whether the server may run with `authPolicy`. Any policy file rules out `unsafe-no-auth`. */
 export function allowsAuthPolicy(policy: PolicyDocument, authPolicy: ServerAuthPolicy): boolean {
+  if (authPolicy === "remote-reachable" && policy.edition?.remoteEnvironments === false)
+    return false;
   if (policy.document === undefined) return true;
   if (authPolicy === "unsafe-no-auth") return false;
   const clients = policy.document.limits?.clients;
@@ -74,11 +81,21 @@ export const allowsRemoteClients = (policy: PolicyDocument) =>
 
 /** T3 Connect is a way for remote clients in, so a policy without `remote` turns it off too. */
 export const allowsConnect = (policy: PolicyDocument) =>
-  policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
+  policy.edition?.t3Connect !== false &&
+  policy.document?.limits?.connect !== false &&
+  allowsRemoteClients(policy);
+
+// The edition outranks any policy file, so its refusals name the edition, not an organization.
+const refusingOrganization = (policy: PolicyDocument, action: string) =>
+  (action === "T3 Connect" && policy.edition?.t3Connect === false) ||
+  (action === AUTH_POLICY_ACTION["remote-reachable"] &&
+    policy.edition?.remoteEnvironments === false)
+    ? SEMANGGI_EDITION_LABEL
+    : (policy.document?.organization ?? "Your organization");
 
 const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
   new ManagedPolicyRefusedError({
-    organization: policy.document?.organization ?? "Your organization",
+    organization: refusingOrganization(policy, action),
     action,
     ...(detail === undefined ? {} : { detail }),
   });
