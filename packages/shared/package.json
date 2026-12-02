@@ -527,6 +527,10 @@
       "types": "./src/semanggiBackup.ts",
       "import": "./src/semanggiBackup.ts"
     },
+    "./semanggiBackupEncryption": {
+      "types": "./src/semanggiBackupEncryption.ts",
+      "import": "./src/semanggiBackupEncryption.ts"
+    },
     "./semanggiUpdate": {
       "types": "./src/semanggiUpdate.ts",
       "import": "./src/semanggiUpdate.ts"
