@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeChildProcess from "node:child_process";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { layerFromPath } from "./Storage.ts";
@@ -292,6 +294,10 @@ it.effect("T3-SH-063: an incompatible candidate is refused before anything is to
       runUpdate({ ...s.base(), candidate: { ...candidate, workerProtocol: 9 } }),
     );
     assert.deepEqual(result, { status: "refused", reason: "worker_protocol_mismatch" });
+    const unsafeVersion = yield* Effect.promise(() =>
+      runUpdate({ ...s.base(), candidate: { ...candidate, semanggiVersion: "1/../../outside" } }),
+    );
+    assert.deepEqual(unsafeVersion, { status: "refused", reason: "invalid_version" });
     assert.deepEqual(s.events, []);
     assert.isNull(readMarker(NodePath.join(dir, "profile")));
   }).pipe(Effect.ensuring(cleanup(dir)));
@@ -390,6 +396,236 @@ it.effect(
     }).pipe(Effect.ensuring(cleanup(dir)));
   },
 );
+
+it.effect("desktop encrypted update restores only with the correct unwrapped key", () => {
+  const dir = tmp();
+  return Effect.gen(function* () {
+    const s = yield* setup(dir);
+    const paths = {
+      runtimeDir: NodePath.join(dir, "runtime"),
+      stateDir: NodePath.dirname(s.domainDbPath),
+      backupRoot: NodePath.join(dir, "backups"),
+    };
+    NodeFS.renameSync(s.nativeDbPath, NodePath.join(paths.stateDir, "statev2.sqlite"));
+    const before = s.counts();
+    const key = Buffer.alloc(32, 17);
+    assert.deepEqual(
+      prepareDesktopInstall(paths, {
+        build: { semanggi: "0.1.7", t3Tag: "v0.1.7", t3Commit: "x" },
+        toVersion: "1/../../outside",
+      }),
+      { status: "failed", reason: "invalid_version" },
+    );
+    assert.isNull(readMarker(paths.runtimeDir));
+    assert.deepEqual(
+      prepareDesktopInstall(paths, {
+        build: { semanggi: "0.1.7", t3Tag: "v0.1.7", t3Commit: "x" },
+        toVersion: "0.1.8",
+        encryption: () => {
+          throw new Error("keychain unavailable");
+        },
+      }),
+      { status: "failed", reason: "backup_key_unavailable" },
+    );
+    assert.isNull(readMarker(paths.runtimeDir));
+    const victim = NodePath.join(dir, "marker-sentinel");
+    const oldTmp = NodePath.join(paths.runtimeDir, "update-state.json.tmp");
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      NodeFS.mkdirSync(paths.runtimeDir, { recursive: true });
+      NodeFS.writeFileSync(victim, "unchanged");
+      NodeFS.symlinkSync(victim, oldTmp);
+    }
+    const prepared = prepareDesktopInstall(paths, {
+      build: { semanggi: "0.1.7", t3Tag: "v0.1.7", t3Commit: "x" },
+      toVersion: "0.1.8",
+      encryption: () => ({ key: Buffer.from(key), wrappedKey: "wrapped-fixture" }),
+    });
+    assert.equal(prepared.status, "prepared");
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      assert.equal(NodeFS.readFileSync(victim, "utf8"), "unchanged");
+      assert.isTrue(NodeFS.lstatSync(oldTmp).isSymbolicLink());
+      assert.equal(
+        NodeFS.statSync(NodePath.join(paths.runtimeDir, "update-state.json")).mode & 0o777,
+        0o600,
+      );
+    }
+    const marker = readMarker(paths.runtimeDir);
+    assert.equal(marker?.encryption, "aes-256-gcm-v1");
+    assert.isDefined(marker);
+    if (!marker) return;
+    const markerFile = NodePath.join(paths.runtimeDir, "update-state.json");
+    const originalMarker = NodeFS.readFileSync(markerFile, "utf8");
+    for (const change of [
+      { state: "COMMITTED" },
+      { backupDir: NodePath.join(dir, "elsewhere") },
+      { toVersion: "9.9.9" },
+    ]) {
+      NodeFS.writeFileSync(markerFile, JSON.stringify({ ...marker, ...change }));
+      assert.deepEqual(
+        beginDesktopBoot(paths, {
+          appVersion: "0.1.8",
+          supportedDomainVersion: 26,
+          unwrapBackupKey: () => Buffer.from(key),
+          requireAuthenticatedMarker: true,
+        }),
+        { action: "needs_operator", reason: "marker_authentication_failed" },
+      );
+    }
+    NodeFS.writeFileSync(
+      markerFile,
+      JSON.stringify({
+        state: "COMMITTED",
+        backupDir: marker.backupDir,
+        fromVersion: marker.fromVersion,
+        toVersion: marker.toVersion,
+        updatedAt: marker.updatedAt,
+      }),
+    );
+    assert.deepEqual(
+      beginDesktopBoot(paths, {
+        appVersion: "0.1.8",
+        supportedDomainVersion: 26,
+        unwrapBackupKey: () => Buffer.from(key),
+        requireAuthenticatedMarker: true,
+      }),
+      { action: "needs_operator", reason: "legacy_marker_requires_operator" },
+    );
+    NodeFS.writeFileSync(markerFile, originalMarker);
+    assert.isFalse(NodeFS.existsSync(NodePath.join(marker.backupDir, "semanggi.sqlite")));
+    assert.isTrue(NodeFS.existsSync(NodePath.join(marker.backupDir, "manifest.enc")));
+    assert.deepEqual(beginDesktopBoot(paths, { appVersion: "0.1.8", supportedDomainVersion: 26 }), {
+      action: "needs_operator",
+      reason: "backup_key_unavailable",
+    });
+    assert.deepEqual(
+      beginDesktopBoot(paths, {
+        appVersion: "0.1.8",
+        supportedDomainVersion: 26,
+        unwrapBackupKey: () => Buffer.alloc(32, 18),
+      }),
+      { action: "needs_operator", reason: "marker_authentication_failed" },
+    );
+    assert.equal(readMarker(paths.runtimeDir)?.state, "BACKED_UP");
+    assert.isDefined(marker.workspaceId);
+    const workspace = NodePath.join(paths.runtimeDir, `update-work-${marker.workspaceId}`);
+    const crash = NodeChildProcess.spawnSync("node", [
+      "-e",
+      "const fs=require('node:fs'); const p=require('node:path'); const d=process.argv[1]; fs.mkdirSync(d); fs.mkdirSync(p.join(d,'snapshot.incomplete')); fs.writeFileSync(p.join(d,'snapshot.incomplete','crash-plaintext'),'private'); process.kill(process.pid,'SIGKILL');",
+      workspace,
+    ]);
+    assert.notEqual(crash.status, 0);
+    const unrelated = NodePath.join(paths.runtimeDir, "unrelated");
+    NodeFS.mkdirSync(unrelated);
+    NodeFS.writeFileSync(NodePath.join(unrelated, "sentinel"), "keep");
+    assert.deepEqual(
+      beginDesktopBoot(paths, {
+        appVersion: "0.1.8",
+        supportedDomainVersion: 26,
+        unwrapBackupKey: () => Buffer.alloc(32, 18),
+      }),
+      { action: "needs_operator", reason: "marker_authentication_failed" },
+    );
+    assert.isTrue(
+      NodeFS.existsSync(NodePath.join(workspace, "snapshot.incomplete", "crash-plaintext")),
+    );
+    assert.deepEqual(
+      beginDesktopBoot(paths, {
+        appVersion: "0.1.8",
+        supportedDomainVersion: 26,
+        unwrapBackupKey: () => Buffer.from(key),
+      }),
+      { action: "trial_started" },
+    );
+    assert.isFalse(NodeFS.existsSync(workspace));
+    assert.equal(NodeFS.readFileSync(NodePath.join(unrelated, "sentinel"), "utf8"), "keep");
+    const originalTrial = NodeFS.readFileSync(markerFile, "utf8");
+    const trialMarker = JSON.parse(originalTrial) as Record<string, unknown>;
+    NodeFS.writeFileSync(
+      markerFile,
+      JSON.stringify({ ...trialMarker, backupDir: NodePath.join(dir, "elsewhere") }),
+    );
+    assert.throws(() => commitDesktopBoot(paths, undefined, () => Buffer.from(key), true));
+    assert.equal(readMarker(paths.runtimeDir)?.state, "TRIALING");
+    NodeFS.writeFileSync(markerFile, originalTrial);
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      NodeFS.symlinkSync(unrelated, workspace);
+      assert.deepEqual(
+        beginDesktopBoot(paths, {
+          appVersion: "0.1.8",
+          supportedDomainVersion: 26,
+          unwrapBackupKey: () => Buffer.from(key),
+        }),
+        { action: "needs_operator", reason: "workspace_cleanup_failed" },
+      );
+      assert.equal(NodeFS.readFileSync(NodePath.join(unrelated, "sentinel"), "utf8"), "keep");
+      NodeFS.unlinkSync(workspace);
+    }
+    const domain = new NodeSqlite.DatabaseSync(s.domainDbPath);
+    domain.exec("INSERT INTO sh_projects(id,name,normalized_name) VALUES ('half','H','h')");
+    domain.close();
+    const native = new NodeSqlite.DatabaseSync(s.nativeDbPath);
+    native.exec("INSERT INTO projection_threads VALUES ('half-native')");
+    native.close();
+    const restoreSentinel = NodePath.join(dir, "restore-sentinel");
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      NodeFS.writeFileSync(restoreSentinel, "keep");
+      NodeFS.symlinkSync(restoreSentinel, `${s.domainDbPath}.restore-tmp`);
+    }
+    assert.deepEqual(
+      beginDesktopBoot(paths, {
+        appVersion: "0.1.8",
+        supportedDomainVersion: 26,
+        unwrapBackupKey: () => Buffer.alloc(32, 18),
+      }),
+      { action: "needs_operator", reason: "marker_authentication_failed" },
+    );
+    assert.equal(query(s.domainDbPath, "SELECT COUNT(*) c FROM sh_projects WHERE id='half'"), 1);
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      const source = new URL("../../../../packages/shared/src/semanggiUpdate.ts", import.meta.url)
+        .href;
+      const interrupted = NodeChildProcess.spawnSync(
+        "node",
+        [
+          "--experimental-strip-types",
+          "-e",
+          `const fs=require('node:fs'); const m=require('node:module'); const p=JSON.parse(process.argv[2]); const original=fs.renameSync; fs.renameSync=(a,b)=>{original(a,b); if(b===require('node:path').join(p.stateDir,'semanggi.sqlite')) process.kill(process.pid,'SIGKILL');}; m.syncBuiltinESMExports(); import(process.argv[1]).then(({beginDesktopBoot})=>{beginDesktopBoot(p,{appVersion:'0.1.8',supportedDomainVersion:26,unwrapBackupKey:()=>Buffer.from(process.argv[3],'hex')});process.exit(31);}).catch(e=>{console.error(e);process.exit(32)});`,
+          source,
+          JSON.stringify(paths),
+          key.toString("hex"),
+        ],
+        { encoding: "utf8", timeout: 30000 },
+      );
+      assert.equal(interrupted.signal, "SIGKILL", interrupted.stderr);
+      assert.equal(readMarker(paths.runtimeDir)?.state, "TRIALING");
+      assert.equal(query(s.domainDbPath, "SELECT COUNT(*) c FROM sh_projects WHERE id='half'"), 0);
+      assert.equal(
+        query(
+          s.nativeDbPath,
+          "SELECT COUNT(*) c FROM projection_threads WHERE thread_id='half-native'",
+        ),
+        1,
+      );
+      assert.isTrue(NodeFS.existsSync(workspace));
+    }
+    assert.deepEqual(
+      beginDesktopBoot(paths, {
+        appVersion: "0.1.8",
+        supportedDomainVersion: 26,
+        unwrapBackupKey: (wrapped) => {
+          assert.equal(wrapped, "wrapped-fixture");
+          return Buffer.from(key);
+        },
+      }),
+      { action: "restored", reason: "trial_never_committed" },
+    );
+    assert.deepEqual(s.counts(), before);
+    assert.isFalse(NodeFS.existsSync(workspace));
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      assert.equal(NodeFS.readFileSync(restoreSentinel, "utf8"), "keep");
+      assert.isTrue(NodeFS.lstatSync(`${s.domainDbPath}.restore-tmp`).isSymbolicLink());
+    }
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});
 
 it.effect("desktop recovery refuses corrupted or pending markers without changing stores", () => {
   const dir = tmp();

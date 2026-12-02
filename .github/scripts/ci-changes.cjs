@@ -163,6 +163,10 @@ function decide(files, packages, full) {
       test_web: has("@t3tools/web"),
       test_server: has("t3"),
       rust: everything || rust,
+      semanggi_vector:
+        everything ||
+        files === null ||
+        files.some((file) => /^native\/semanggi-vector-worker\//.test(file)),
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),
     },

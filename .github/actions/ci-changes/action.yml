@@ -15,6 +15,8 @@ outputs:
     value: ${{ steps.detect.outputs.test_server }}
   rust:
     value: ${{ steps.detect.outputs.rust }}
+  semanggi_vector:
+    value: ${{ steps.detect.outputs.semanggi_vector }}
   release_smoke:
     value: ${{ steps.detect.outputs.release_smoke }}
   mobile_native:

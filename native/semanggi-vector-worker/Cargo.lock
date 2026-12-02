@@ -3048,8 +3048,6 @@ dependencies = [
 [[package]]
 name = "lance"
 version = "0.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc6acee7cab66a2fbb68238ba9dd83a8b4fea4bedad02e2ef2ebb8f35f0cdd09"
 dependencies = [
  "arrow",
  "arrow-arith",

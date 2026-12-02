@@ -137,7 +137,7 @@ export const createBackup = (input: BackupInput): BackupResult => {
   const parent = NodePath.dirname(input.destination);
   NodeFS.mkdirSync(parent, { recursive: true });
   const staging = `${input.destination}.incomplete-${NodeCrypto.randomBytes(4).toString("hex")}`;
-  NodeFS.mkdirSync(staging, { recursive: true });
+  NodeFS.mkdirSync(staging, { mode: 0o700 });
   const barrier = input.withBarrier ?? (<A>(body: () => A) => body());
   try {
     barrier(() => {
@@ -169,7 +169,7 @@ export const createBackup = (input: BackupInput): BackupResult => {
       for (const entry of NodeFS.readdirSync(root).sort()) {
         const abs = NodePath.join(root, entry);
         if (
-          NodeFS.statSync(abs).isFile() &&
+          NodeFS.lstatSync(abs).isFile() &&
           refs.some((id) => entry === id || entry.startsWith(`${id}.`))
         ) {
           NodeFS.mkdirSync(NodePath.join(staging, "attachments"), { recursive: true });
@@ -257,16 +257,53 @@ export const verifyBackup = (backupDir: string, supportedDomainVersion: number):
   } catch {
     return { ok: false, reason: "manifest_unreadable" };
   }
+  if (!manifest || typeof manifest !== "object")
+    return { ok: false, reason: "manifest_unreadable" };
   if (manifest.format !== BACKUP_FORMAT) return { ok: false, reason: "unsupported_format" };
+  if (
+    !manifest.schema ||
+    !Number.isSafeInteger(manifest.schema.domainVersion) ||
+    !Array.isArray(manifest.files)
+  )
+    return { ok: false, reason: "manifest_unreadable" };
   if (manifest.schema.domainVersion > supportedDomainVersion)
     return { ok: false, reason: "schema_too_new" };
+  const names = new Set<string>();
   for (const file of manifest.files) {
+    if (
+      !file ||
+      typeof file.path !== "string" ||
+      typeof file.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(file.sha256) ||
+      !Number.isSafeInteger(file.bytes) ||
+      file.bytes < 0 ||
+      names.has(file.path)
+    )
+      return { ok: false, reason: "manifest_unreadable" };
+    names.add(file.path);
+    if (
+      file.path !== "semanggi.sqlite" &&
+      file.path !== "native.sqlite" &&
+      (!/^attachments\/[^/\\]+$/.test(file.path) ||
+        [".", ".."].includes(file.path.slice("attachments/".length)))
+    )
+      return { ok: false, reason: "path_escape" };
     const abs = NodePath.resolve(backupDir, file.path);
     if (!abs.startsWith(`${NodePath.resolve(backupDir)}${NodePath.sep}`))
       return { ok: false, reason: "path_escape" };
     if (!NodeFS.existsSync(abs)) return { ok: false, reason: `missing_file:${file.path}` };
+    if (
+      file.path.startsWith("attachments/") &&
+      !NodeFS.lstatSync(NodePath.join(backupDir, "attachments")).isDirectory()
+    )
+      return { ok: false, reason: "invalid_file:attachments" };
+    if (!NodeFS.lstatSync(abs).isFile()) return { ok: false, reason: `invalid_file:${file.path}` };
     if (sha256(abs) !== file.sha256) return { ok: false, reason: `checksum_mismatch:${file.path}` };
+    if (NodeFS.statSync(abs).size !== file.bytes)
+      return { ok: false, reason: `size_mismatch:${file.path}` };
   }
+  if (!names.has("semanggi.sqlite") || !names.has("native.sqlite"))
+    return { ok: false, reason: "manifest_missing_database" };
   for (const db of ["semanggi.sqlite", "native.sqlite"]) {
     if (!integrityOk(NodePath.join(backupDir, db)))
       return { ok: false, reason: `integrity_failed:${db}` };
@@ -302,7 +339,8 @@ export const restoreBackup = (input: {
     return { status: "refused", reason: "insufficient_disk" };
 
   const staging = `${input.profileDir}.restoring-${NodeCrypto.randomBytes(4).toString("hex")}`;
-  NodeFS.mkdirSync(staging, { recursive: true });
+  NodeFS.mkdirSync(NodePath.dirname(staging), { recursive: true });
+  NodeFS.mkdirSync(staging, { mode: 0o700 });
   try {
     for (const file of manifest.files) {
       const dest = NodePath.join(

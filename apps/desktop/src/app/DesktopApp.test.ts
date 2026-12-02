@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Deferred from "effect/Deferred";
@@ -12,6 +13,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 vi.mock("electron", () => ({}));
 vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
@@ -73,6 +77,10 @@ it.effect(
   "starts the backend and window while Linux registration is stalled and cancels it on shutdown",
   () =>
     Effect.gen(function* () {
+      const isolatedDir = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-app-test-"))),
+        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
       const registrationStarted = yield* Deferred.make<void>();
       const releaseRegistration = yield* Deferred.make<void>();
       const registrationStopped = yield* Deferred.make<void>();
@@ -98,6 +106,9 @@ it.effect(
             showErrorBox: () => Effect.die("unexpected fatal startup error"),
           } as unknown as ElectronDialog.ElectronDialog["Service"]),
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+            path: NodePath,
+            baseDir: isolatedDir,
+            stateDir: NodePath.join(isolatedDir, "state"),
             platform: "linux",
             isDevelopment: false,
             isPackaged: true,

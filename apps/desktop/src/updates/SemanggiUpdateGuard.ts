@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "node:crypto";
+import * as Electron from "electron";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   beginDesktopBoot,
   commitDesktopBoot,
@@ -10,6 +13,46 @@ import {
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
 type Environment = DesktopEnvironment.DesktopEnvironment["Service"];
+
+const requireSecureStorage = () => {
+  if (
+    !Electron.safeStorage.isEncryptionAvailable() ||
+    (HostProcess.Platform.defaultValue() === "linux" &&
+      Electron.safeStorage.getSelectedStorageBackend() === "basic_text")
+  ) {
+    throw new Error("backup_key_unavailable");
+  }
+};
+
+const createBackupKey = () => {
+  requireSecureStorage();
+  const key = NodeCrypto.randomBytes(32);
+  try {
+    const wrappedKey = Electron.safeStorage
+      .encryptString(key.toString("base64"))
+      .toString("base64");
+    const unwrapped = unwrapBackupKey(wrappedKey);
+    try {
+      if (!NodeCrypto.timingSafeEqual(key, unwrapped))
+        throw new Error("backup_key_roundtrip_failed");
+    } finally {
+      unwrapped.fill(0);
+    }
+    return { key, wrappedKey };
+  } catch (error) {
+    key.fill(0);
+    throw error;
+  }
+};
+
+const unwrapBackupKey = (wrapped: string) => {
+  requireSecureStorage();
+  const encoded = Electron.safeStorage.decryptString(Buffer.from(wrapped, "base64"));
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(encoded)) throw new Error("backup_key_invalid");
+  const key = Buffer.from(encoded, "base64");
+  if (key.length !== 32) throw new Error("backup_key_invalid");
+  return key;
+};
 
 const pathsOf = (environment: Environment): DesktopUpdatePaths => ({
   runtimeDir: environment.path.join(environment.baseDir, "runtime"),
@@ -28,6 +71,9 @@ export const prepareInstall = (environment: Environment, toVersion: string) =>
           t3Commit: "desktop",
         },
         toVersion,
+        encryption: createBackupKey,
+        unwrapBackupKey,
+        requireAuthenticatedMarker: true,
       });
     } catch (error) {
       return {
@@ -44,6 +90,8 @@ export const beginBoot = (environment: Environment) =>
       return beginDesktopBoot(pathsOf(environment), {
         appVersion: environment.appVersion,
         supportedDomainVersion: CURRENT_DOMAIN_SCHEMA_VERSION,
+        unwrapBackupKey,
+        requireAuthenticatedMarker: true,
       });
     } catch {
       return { action: "needs_operator" as const, reason: "update_recovery_failed" };
@@ -54,7 +102,7 @@ export const beginBoot = (environment: Environment) =>
 export const commitBoot = (environment: Environment) =>
   Effect.sync(() => {
     try {
-      return commitDesktopBoot(pathsOf(environment));
+      return commitDesktopBoot(pathsOf(environment), undefined, unwrapBackupKey, true);
     } catch {
       return false;
     }

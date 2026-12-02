@@ -32,6 +32,7 @@ jobs:
       test_web: ${{ steps.detect.outputs.test_web }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
+      semanggi_vector: ${{ steps.detect.outputs.semanggi_vector }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
@@ -498,6 +499,45 @@ jobs:
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 
+  semanggi_vector:
+    name: Semanggi Vector (macOS arm64)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.semanggi_vector != 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: native/semanggi-vector-worker
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Install verified protoc
+        shell: bash
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            https://github.com/protocolbuffers/protobuf/releases/download/v34.1/protoc-34.1-osx-aarch_64.zip \
+            --output "$RUNNER_TEMP/semanggi-protoc.zip"
+          printf '%s  %s\n' '2c7e92b8b578916937df132b3032e2e8e6c170862ecf7a8333094a6f3d03650c' "$RUNNER_TEMP/semanggi-protoc.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/semanggi-protoc.zip" -d "$RUNNER_TEMP/semanggi-protoc"
+          echo "PROTOC=$RUNNER_TEMP/semanggi-protoc/bin/protoc" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/semanggi-protoc/bin/protoc" --version
+      - name: Build and test worker
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          rustc --version
+          cargo build --locked --jobs 1 --manifest-path native/semanggi-vector-worker/Cargo.toml
+          cargo test --locked --jobs 1 --manifest-path native/semanggi-vector-worker/Cargo.toml
+          shasum -a 256 native/semanggi-vector-worker/target/debug/semanggi-vector-worker
+          echo "The model and ONNX Runtime integration test is ignored; this job does not establish offline inference."
+
   mobile_native_static_analysis:
     name: Mobile Native Static Analysis
     needs: changes
@@ -572,6 +612,7 @@ jobs:
         test_web,
         test_server,
         rust,
+        semanggi_vector,
         mobile_native_static_analysis,
         release_smoke,
       ]

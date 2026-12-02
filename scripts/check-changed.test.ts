@@ -48,6 +48,21 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
   });
 
+  it("schedules the Semanggi worker gate for worker changes and full runs", () => {
+    const packages = readWorkspace();
+    assert.isTrue(
+      decide(["native/semanggi-vector-worker/src/main.rs"], packages, false).outputs
+        .semanggi_vector,
+    );
+    assert.isTrue(
+      decide(["native/semanggi-vector-worker/vendor/lance/src/lib.rs"], packages, false).outputs
+        .semanggi_vector,
+    );
+    assert.isFalse(decide(["docs/user/install.md"], packages, false).outputs.semanggi_vector);
+    assert.isTrue(decide([], packages, true).outputs.semanggi_vector);
+    assert.isTrue(decide(null, packages, false).outputs.semanggi_vector);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>

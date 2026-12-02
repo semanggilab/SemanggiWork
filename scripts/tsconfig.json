@@ -5,5 +5,9 @@
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
-  "include": ["**/*.ts"]
+  "include": [
+    "**/*.ts",
+    "../packages/shared/src/HostProcess.ts",
+    "../packages/shared/src/semanggi*.ts"
+  ]
 }

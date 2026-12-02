@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
 // Stages the Semanggi core, vector worker and unsigned development manifest for desktop packaging.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

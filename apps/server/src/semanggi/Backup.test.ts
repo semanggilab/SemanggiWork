@@ -3,9 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { createBackup, restoreBackup, verifyBackup } from "./Backup.ts";
+import { decryptBackup, encryptBackup } from "@t3tools/shared/semanggiBackupEncryption";
 import { layerFromPath } from "./Storage.ts";
 
 const BUILD = { semanggi: "0.1.0", t3Tag: "v0.1.7", t3Commit: "7f0f4f1722" };
@@ -45,6 +47,54 @@ const fixture = (dir: string) =>
 const cleanup = (dir: string) =>
   Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
 
+it.effect("encrypted backup roundtrips and rejects wrong keys and tampering", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-encrypted-backup-"));
+  return Effect.gen(function* () {
+    const f = yield* fixture(dir);
+    const plain = NodePath.join(dir, "plain");
+    const sealed = NodePath.join(dir, "sealed");
+    const restored = NodePath.join(dir, "restored");
+    const key = Buffer.alloc(32, 7);
+    const result = createBackup({
+      domainDbPath: f.domainPath,
+      nativeDbPath: f.nativePath,
+      attachmentsDir: f.attachments,
+      destination: plain,
+      build: BUILD,
+    });
+    assert.equal(result.status, "complete");
+    encryptBackup(plain, sealed, key, 26);
+    for (const name of NodeFS.readdirSync(sealed)) {
+      const bytes = NodeFS.readFileSync(NodePath.join(sealed, name));
+      assert.isFalse(bytes.includes(Buffer.from("SQLite format 3")));
+      assert.isFalse(bytes.includes(Buffer.from("image-bytes")));
+    }
+    assert.throws(() => decryptBackup(sealed, restored, Buffer.alloc(32, 8), 26));
+    assert.isFalse(NodeFS.existsSync(restored));
+    decryptBackup(sealed, restored, key, 26);
+    assert.isTrue(verifyBackup(restored, 26).ok);
+    assert.throws(() => decryptBackup(sealed, restored, key, 26));
+    assert.isTrue(verifyBackup(restored, 26).ok);
+    const first = NodeFS.readFileSync(NodePath.join(sealed, "0.enc"));
+    const second = NodeFS.readFileSync(NodePath.join(sealed, "1.enc"));
+    NodeFS.writeFileSync(NodePath.join(sealed, "0.enc"), second);
+    NodeFS.writeFileSync(NodePath.join(sealed, "1.enc"), first);
+    assert.throws(() => decryptBackup(sealed, NodePath.join(dir, "swapped"), key, 26));
+    assert.isFalse(NodeFS.existsSync(NodePath.join(dir, "swapped")));
+    NodeFS.writeFileSync(NodePath.join(sealed, "0.enc"), first);
+    NodeFS.writeFileSync(NodePath.join(sealed, "1.enc"), second);
+    const payload = NodePath.join(sealed, "0.enc");
+    const bytes = NodeFS.readFileSync(payload);
+    bytes[20] = (bytes[20] ?? 0) ^ 1;
+    NodeFS.writeFileSync(payload, bytes);
+    const tampered = NodePath.join(dir, "tampered");
+    assert.throws(() => decryptBackup(sealed, tampered, key, 26));
+    assert.isFalse(NodeFS.existsSync(tampered));
+    f.native.close();
+    f.domain.close();
+  }).pipe(Effect.ensuring(cleanup(dir)));
+});
+
 it.effect("T3-SH-061: coordinated backup + restore drill into a new profile (AT-10)", () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "semanggi-backup-"));
   return Effect.gen(function* () {
@@ -64,6 +114,8 @@ it.effect("T3-SH-061: coordinated backup + restore drill into a new profile (AT-
     });
     assert.equal(result.status, "complete");
     if (result.status !== "complete") return;
+    if (HostProcess.Platform.defaultValue() !== "win32")
+      assert.equal(NodeFS.statSync(dest).mode & 0o777, 0o700);
     assert.equal(barrierRan, 1);
     const m = result.manifest;
     assert.equal(m.schema.domainVersion, 26);
@@ -93,6 +145,26 @@ it.effect("T3-SH-061: coordinated backup + restore drill into a new profile (AT-
       }),
       { status: "refused", reason: "destination_exists" },
     );
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      const linked = NodePath.join(f.attachments, "att-1.png");
+      const outside = NodePath.join(dir, "outside-secret");
+      NodeFS.writeFileSync(outside, "outside-secret-value");
+      NodeFS.unlinkSync(linked);
+      NodeFS.symlinkSync(outside, linked);
+      const result = createBackup({
+        domainDbPath: f.domainPath,
+        nativeDbPath: f.nativePath,
+        attachmentsDir: f.attachments,
+        destination: NodePath.join(dir, "backups", "linked"),
+        build: BUILD,
+      });
+      assert.equal(result.status, "complete");
+      if (result.status === "complete")
+        assert.include([...result.manifest.attachments.missing], "att-1");
+      assert.isFalse(
+        NodeFS.existsSync(NodePath.join(dir, "backups", "linked", "attachments", "att-1.png")),
+      );
+    }
 
     // restore drill
     const profile = NodePath.join(dir, "restored-profile");
@@ -178,6 +250,42 @@ it.effect(
         destination: good,
         build: BUILD,
       });
+      const manifestPath = NodePath.join(good, "manifest.json");
+      const savedManifest = NodeFS.readFileSync(manifestPath, "utf8");
+      const manifest = JSON.parse(savedManifest) as {
+        files: Array<{ path: string; sha256: string; bytes: number }>;
+      };
+      for (const files of [
+        [],
+        manifest.files.filter((f) => f.path !== "native.sqlite"),
+        [...manifest.files, manifest.files[0]!],
+      ]) {
+        NodeFS.writeFileSync(manifestPath, JSON.stringify({ ...manifest, files }));
+        assert.isFalse(verifyBackup(good, 26).ok);
+        assert.equal(
+          restoreBackup({
+            backupDir: good,
+            profileDir: NodePath.join(dir, "missing-db-profile"),
+            supportedDomainVersion: 26,
+          }).status,
+          "refused",
+        );
+        assert.isFalse(NodeFS.existsSync(NodePath.join(dir, "missing-db-profile")));
+      }
+      NodeFS.writeFileSync(manifestPath, savedManifest);
+      if (HostProcess.Platform.defaultValue() !== "win32") {
+        const attachment = NodePath.join(good, "attachments", "att-1.png");
+        const copied = NodePath.join(dir, "attachment-copy");
+        NodeFS.copyFileSync(attachment, copied);
+        NodeFS.unlinkSync(attachment);
+        NodeFS.symlinkSync(copied, attachment);
+        assert.deepEqual(verifyBackup(good, 26), {
+          ok: false,
+          reason: "invalid_file:attachments/att-1.png",
+        });
+        NodeFS.unlinkSync(attachment);
+        NodeFS.copyFileSync(copied, attachment);
+      }
       assert.deepEqual(
         restoreBackup({
           backupDir: good,

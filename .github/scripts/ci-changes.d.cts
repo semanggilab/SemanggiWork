@@ -21,6 +21,7 @@ export function decide(
     test_web: boolean;
     test_server: boolean;
     rust: boolean;
+    semanggi_vector: boolean;
     release_smoke: boolean;
     mobile_native: boolean;
   };
