@@ -147,6 +147,7 @@ For mobile verification, a missing or outdated native client is an install step,
 
 ## Pull requests
 
+- Semanggi fork naming: every branch carries the `semanggi/` prefix — environment branches `semanggi/develop`, `semanggi/staging`, `semanggi/master`; work branches `semanggi/feature/<slug>`, `semanggi/fix/<slug>`, `semanggi/hotfix/<slug>`; promotion branches `semanggi/feature|fix|hotfix-dev/<slug>` and `semanggi/feature|fix|hotfix-stg/<slug>`. Baselines come from `origin/semanggi/master`; never create or use a local `master`/`main`. Promotion rules and gates: [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md).
 - Never make a PR unless the developer explicitly asks you to do so.
 - If `origin` is git.cafe, follow [GitCafe mirror](docs/operations/development.md#gitcafe-mirror-optional): push to `origin`, open and track PRs with `cafe` and their git.cafe URLs, and keep `gh` for merging.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.

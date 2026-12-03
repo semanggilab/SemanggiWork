@@ -1,0 +1,15 @@
+# Gerbang promosi milik fork Semanggi (adaptasi SemanggiHub templates/child-repo/.github/workflows/promotion-gate.yml;
+# docs/GIT_WORKFLOW.md bagian 4). Workflow warisan upstream tidak diubah (opsi A, CICD.md K-6).
+name: Semanggi promotion gate
+on:
+  pull_request:
+    branches: [semanggi/master, semanggi/develop, semanggi/staging]
+permissions: { contents: read }
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ github.event.pull_request.head.sha }}" }
+      - run: git fetch origin --quiet "+refs/heads/*:refs/remotes/origin/*"
+      - run: bash scripts/promotion-gate.sh "${{ github.head_ref }}" "${{ github.base_ref }}"
