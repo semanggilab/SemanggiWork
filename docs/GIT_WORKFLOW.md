@@ -12,7 +12,7 @@ cabang_environment:            # tiga cabang ini hanya berubah lewat MR/PR; SELA
   develop: semanggi/develop   -> environment development
   staging: semanggi/staging   -> environment staging (padanan UAT)
   produksi: semanggi/master -> environment production
-  status: ketiganya BELUM dibuat di remote; yang ada masih cabang warisan develop/staging/master. Pembuatan cabang semanggi/* dan pemindahan proteksi ke sana adalah langkah pemilik di platform; sampai itu, agen berhenti dan tanya sebelum push atau MR/PR yang menarget cabang environment.
+  status: ketiganya ada di origin sejak 3 Desember 2026 (develop dan staging disamakan dengan master saat bootstrap); status proteksi per cabang diperiksa pemilik di pengaturan GitLab. Cabang warisan develop/staging/master juga masih ada di remote.
 ci: workflow warisan upstream tidak diubah (opsi A, CICD.md K-6); gerbang promosi milik fork: .github/workflows/promotion-gate.yml + scripts/promotion-gate.sh — aktif hanya bila mirror GitHub dipasang kembali; tanpa itu penegakan bergantung pada aturan dokumen ini
 deploy_otomatis: tidak
 approval: pemilik repo; agen tidak pernah approve atau merge
@@ -33,7 +33,7 @@ push_checks: [vp run check:changed]
 
 - Setelah prefiks: slug kebab-case singkat. **Slug yang sama dipakai di semua tahap** (`semanggi/feature/x` → `semanggi/feature-dev/x` → `semanggi/feature-stg/x`) agar mudah dilacak. Satu change OpenSpec = satu slug (`change-id`).
 - **Cabang utama** (`semanggi/feature/`, `semanggi/fix/`, `semanggi/hotfix/`) selalu dibuat dari `origin/semanggi/master` terbaru. Inilah sumber perubahan kanonis dan satu-satunya cabang kerja yang di-MR/PR ke produksi.
-- **Tidak ada local `master` (atau `main`) di checkout ini.** Baseline selalu remote-tracking (`origin/semanggi/*`): jangan `git switch master`, jangan membuat cabang lokal bernama seperti cabang environment, dan jangan memakai local `master`/`main` warisan sebagai sumber (penghapusannya atas persetujuan pemilik).
+- **Tidak ada local `master` (atau `main`) di checkout ini.** Baseline selalu remote-tracking (`origin/semanggi/*`): jangan `git switch master` warisan, dan jangan memakai local `master`/`main` sebagai sumber (penghapusannya atas persetujuan pemilik). Checkout lokal `semanggi/develop|staging|master` untuk inspeksi boleh, asal tracking `origin/semanggi/*` dan tidak pernah dijadikan baseline cabang kerja.
 
   ```sh
   git fetch origin --prune
