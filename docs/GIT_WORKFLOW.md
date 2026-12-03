@@ -7,13 +7,13 @@ Agen membaca berkas ini sebagai kebenaran untuk repo ini; bila ada `TBD` pada ha
 ## 0. Profil repo (fakta per 3 Desember 2026; hanya fakta yang bisa diperiksa)
 
 ```
-repo: semanggi-hub-t3 (fork T3 Code) · remote: git@gitlab.com:semanggi-lab/SemanggiWork.git (origin) · git@github.com:semanggilab/SemanggiWork.git (github) · platform: gitlab + github
+repo: semanggi-hub-t3 (fork T3 Code) · remote: git@gitlab.com:semanggi-lab/SemanggiWork.git (origin, satu-satunya) · platform: gitlab
 cabang_environment:            # tiga cabang ini hanya berubah lewat MR/PR; SELALU berprefiks semanggi/
   develop: semanggi/develop   -> environment development
   staging: semanggi/staging   -> environment staging (padanan UAT)
   produksi: semanggi/master -> environment production
   status: ketiganya BELUM dibuat di remote; yang ada masih cabang warisan develop/staging/master. Pembuatan cabang semanggi/* dan pemindahan proteksi ke sana adalah langkah pemilik di platform; sampai itu, agen berhenti dan tanya sebelum push atau MR/PR yang menarget cabang environment.
-ci: workflow warisan upstream tidak diubah (opsi A, CICD.md K-6); gerbang promosi milik fork: .github/workflows/promotion-gate.yml + scripts/promotion-gate.sh (berjalan pada PR GitHub yang menarget cabang semanggi/*)
+ci: workflow warisan upstream tidak diubah (opsi A, CICD.md K-6); gerbang promosi milik fork: .github/workflows/promotion-gate.yml + scripts/promotion-gate.sh — aktif hanya bila mirror GitHub dipasang kembali; tanpa itu penegakan bergantung pada aturan dokumen ini
 deploy_otomatis: tidak
 approval: pemilik repo; agen tidak pernah approve atau merge
 versi_dan_tag: kebijakan TBD (pemilik) · status 3 Des 2026: versi dasar apps/desktop/package.json (diselaraskan ke apps/server, apps/web, packages/contracts saat rilis); tag warisan upstream v0.1.x; namespace rilis Semanggi semanggi-v* (CICD.md §9.6) belum dipakai
@@ -114,7 +114,7 @@ Selesaikan dengan **cherry-pick ke cabang bersih dari baseline terbaru**, bukan 
 Ringkasan lintas repo dan status terkini ada di SemanggiHub `docs/semanggi-hub/CICD.md`.
 
 - **Workflow warisan upstream tidak diubah** (opsi A, CICD.md K-6). Pemicu push `main` warisan tetap mati di fork; CI penuh kode tetap berjalan sebagai workflow upstream pada setiap PR.
-- **Gerbang promosi milik fork**: `.github/workflows/promotion-gate.yml` menjalankan `scripts/promotion-gate.sh` pada setiap PR GitHub yang menarget cabang environment:
+- **Gerbang promosi milik fork**: `.github/workflows/promotion-gate.yml` menjalankan `scripts/promotion-gate.sh` pada setiap PR yang menarget cabang environment (aktif hanya bila mirror GitHub dipasang kembali; remote GitHub telah dihapus dari repo ini):
 
   | Target             | Nama cabang sumber yang sah                  | Syarat commit                               |
   | ------------------ | -------------------------------------------- | ------------------------------------------- |
@@ -135,7 +135,7 @@ Jalur langsung `direct-to-master` (CICD 6.3) belum tersedia untuk repo ini. Peru
 
 ## 5. Operasi MR/PR
 
-- Repo ini punya dua remote: `origin` (GitLab, sumber baseline dan push harian) dan `github` (fork GitHub, tempat PR dan gerbang promosi berjalan). Cabang yang sama di-push ke keduanya agar SHA identik.
+- Repo ini hanya memakai remote `origin` (GitLab) untuk baseline, push, dan MR; jangan menambah atau mereferensikan remote GitHub. PR gerbang promosi hanya relevan bila mirror GitHub diaktifkan kembali.
 - Pakai `gh` (GitHub) atau `glab` (GitLab) bila terpasang dan sudah login; login adalah langkah pengguna. Jangan membaca atau mencetak token.
 - Cek MR/PR yang sudah ada untuk cabang itu sebelum membuat yang baru.
 - Tampilkan dulu repo, source, target, baseline, dan judul; baru buat setelah permintaan eksplisit. Push adalah langkah terpisah yang juga butuh permintaan eksplisit.
